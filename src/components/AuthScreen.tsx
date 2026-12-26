@@ -64,17 +64,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           password,
         }),
       });
-      const contentType = resp.headers.get('content-type') || '';
-      const json = contentType.includes('application/json') ? await resp.json().catch(() => ({})) : {};
+      const json = await resp.json().catch(() => ({}));
       if (!resp.ok) {
-        setErrorMsg(
-          json.error ||
-            (resp.status >= 500
-              ? `Server error (HTTP ${resp.status}). Check your Vercel Function logs and environment variables.`
-              : resp.status === 404
-                ? `Auth API route not found (HTTP 404). Make sure Vercel is serving /api/* functions.`
-                : `Authentication failed (HTTP ${resp.status}). Check your credentials and try again.`)
-        );
+        setErrorMsg(json.error || 'Authentication failed. Check your credentials and try again.');
         return;
       }
 
