@@ -1,0 +1,100 @@
+import { AccessAttempt, AccessEntitlement, AccessMode, AccessRule, Student } from './types';
+
+export const DEFAULT_PIN_LENGTH = 6;
+export const DEFAULT_OTP_EXPIRY_MINUTES = 60;
+export const DEFAULT_MAX_LOOKUP_ATTEMPTS = 3;
+
+export function isValidSixDigitCode(code: string, expectedLength = DEFAULT_PIN_LENGTH): boolean {
+  const regex = new RegExp(`^\\d{${expectedLength}}$`);
+  return regex.test(code.trim());
+}
+
+/**
+ * Formats an ISO timestamp as YYYY-MM-DD in Africa/Lagos (UTC+1, no DST).
+ */
+export function toLagosDateString(isoOrDate: string | Date): string {
+  const d = typeof isoOrDate === 'string' ? new Date(isoOrDate) : isoOrDate;
+  const lagosMs = d.getTime() + 60 * 60 * 1000; // Africa/Lagos is permanently UTC+1
+  const shifted = new Date(lagosMs);
+  const y = shifted.getUTCFullYear();
+  const m = String(shifted.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(shifted.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function isBeforeOrOnLagos(nowIso: string, cutoffIso: string): boolean {
+  return new Date(nowIso).getTime() <= new Date(cutoffIso).getTime();
+}
+
+export function isOtpExpired(createdAtIso: string, nowIso: string, expiryMinutes = DEFAULT_OTP_EXPIRY_MINUTES): boolean {
+  const expiresAt = new Date(createdAtIso).getTime() + expiryMinutes * 60 * 1000;
+  return new Date(nowIso).getTime() > expiresAt;
+}
+
+export function isLookupLockedOut(
+  attempts: AccessAttempt[],
+  admissionNumberHash: string,
+  nowIso: string,
+  maxAttempts = DEFAULT_MAX_LOOKUP_ATTEMPTS,
+  windowMinutes = 60
+): boolean {
+  const cutoff = new Date(nowIso).getTime() - windowMinutes * 60 * 1000;
+  const recentFailures = attempts.filter(
+    (a) =>
+      a.admissionNumberHash === admissionNumberHash &&
+      a.outcome !== 'ok' &&
+      new Date(a.createdAt).getTime() >= cutoff
+  );
+  return recentFailures.length >= maxAttempts;
+}
+
+export type AccessDecision =
+  | { allowed: true; reason: 'free' | 'free_window' | 'waiver' | 'entitlement' }
+  | { allowed: false; reason: 'not_published' | 'fee_held' | 'payment_required'; amountDueKobo?: number };
+
+/**
+ * Exact server-enforced result access evaluation order:
+ * 1. Published check
+ * 2. Fee hold check
+ * 3. Waiver check
+ * 4. Existing entitlement check
+ * 5. Access rule (free / free_until / paid) in Africa/Lagos time
+ */
+export function evaluateResultAccess(params: {
+  isPublished: boolean;
+  student: Student;
+  rule: AccessRule;
+  entitlements: AccessEntitlement[];
+  nowIso: string;
+}): AccessDecision {
+  const { isPublished, student, rule, entitlements, nowIso } = params;
+
+  if (!isPublished) {
+    return { allowed: false, reason: 'not_published' };
+  }
+  if (rule.enforceFeeHold && student.hasFeeHold && !student.hasWaiver) {
+    return { allowed: false, reason: 'fee_held' };
+  }
+  if (student.hasWaiver) {
+    return { allowed: true, reason: 'waiver' };
+  }
+  const hasEntitlement = entitlements.some(
+    (e) => e.studentId === student.id && e.termId === rule.termId
+  );
+  if (hasEntitlement) {
+    return { allowed: true, reason: 'entitlement' };
+  }
+  if (rule.mode === AccessMode.FREE) {
+    return { allowed: true, reason: 'free' };
+  }
+  if (rule.mode === AccessMode.FREE_UNTIL && rule.freeUntilIso) {
+    if (isBeforeOrOnLagos(nowIso, rule.freeUntilIso)) {
+      return { allowed: true, reason: 'free_window' };
+    }
+  }
+  return {
+    allowed: false,
+    reason: 'payment_required',
+    amountDueKobo: rule.priceKobo,
+  };
+}

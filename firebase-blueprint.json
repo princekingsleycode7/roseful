@@ -1,0 +1,207 @@
+{
+  "entities": {
+    "School": {
+      "title": "School",
+      "description": "White-label tenant school configuration and academic defaults.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "slug": { "type": "string", "maxLength": 80, "pattern": "^[a-z0-9-]+$" },
+        "code": { "type": "string", "maxLength": 24 },
+        "motto": { "type": "string", "maxLength": 160 },
+        "address": { "type": "string", "maxLength": 240 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 120 },
+        "primaryColor": { "type": "string", "maxLength": 16 },
+        "accentColor": { "type": "string", "maxLength": 16 },
+        "timezone": { "type": "string", "maxLength": 40 },
+        "requireMfaForAdmins": { "type": "boolean" },
+        "activeSessionId": { "type": "string", "maxLength": 128 },
+        "activeTermId": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "slug", "timezone", "requireMfaForAdmins", "ownerId"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile linked to school memberships.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "fullName": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "mfaEnrolled": { "type": "boolean" },
+        "activeSchoolId": { "type": "string", "maxLength": 128 },
+        "activeRole": {
+          "type": "string",
+          "enum": ["owner", "principal", "admin_officer", "bursar", "form_teacher", "subject_teacher", "parent", "student"]
+        }
+      },
+      "required": ["uid", "fullName", "email", "activeSchoolId", "activeRole"]
+    },
+    "Membership": {
+      "title": "Membership",
+      "description": "User role assignment inside a specific school tenant.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "principal", "admin_officer", "bursar", "form_teacher", "subject_teacher", "parent", "student"]
+        },
+        "status": { "type": "string", "enum": ["invited", "active", "suspended"] }
+      },
+      "required": ["schoolId", "userId", "role", "status"]
+    },
+    "Student": {
+      "title": "Student",
+      "description": "Student record scoped to a school.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string", "maxLength": 128 },
+        "admissionNumber": { "type": "string", "maxLength": 40 },
+        "surname": { "type": "string", "maxLength": 80 },
+        "firstName": { "type": "string", "maxLength": 80 },
+        "middleName": { "type": "string", "maxLength": 80 },
+        "gender": { "type": "string", "enum": ["M", "F"] },
+        "classId": { "type": "string", "maxLength": 128 },
+        "armName": { "type": "string", "maxLength": 32 },
+        "track": { "type": "string", "enum": ["junior", "science", "arts", "commercial"] },
+        "status": { "type": "string", "enum": ["active", "promoted", "transferred", "withdrawn", "graduated", "alumni"] },
+        "guardianName": { "type": "string", "maxLength": 120 },
+        "guardianPhone": { "type": "string", "maxLength": 40 },
+        "ndpaConsent": { "type": "boolean" }
+      },
+      "required": ["schoolId", "admissionNumber", "surname", "firstName", "classId", "status"]
+    },
+    "ScoreSheet": {
+      "title": "ScoreSheet",
+      "description": "Single-student multi-subject (pilot default) or class/subject score sheet.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string", "maxLength": 128 },
+        "termId": { "type": "string", "maxLength": 128 },
+        "mode": { "type": "string", "enum": ["student_multi_subject", "class_subject"] },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "classId": { "type": "string", "maxLength": 128 },
+        "subjectId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["draft", "submitted", "form_reviewed", "approved", "published", "rejected"] },
+        "qrToken": { "type": "string", "maxLength": 120 },
+        "version": { "type": "integer" }
+      },
+      "required": ["schoolId", "termId", "mode", "classId", "status", "qrToken", "version"]
+    },
+    "Invoice": {
+      "title": "Invoice",
+      "description": "Student term fee invoice with amounts in integer kobo.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string", "maxLength": 128 },
+        "termId": { "type": "string", "maxLength": 128 },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "invoiceNumber": { "type": "string", "maxLength": 64 },
+        "totalKobo": { "type": "integer" },
+        "paidKobo": { "type": "integer" },
+        "balanceKobo": { "type": "integer" },
+        "status": { "type": "string", "enum": ["draft", "issued", "partial", "paid", "void"] },
+        "dueDate": { "type": "string", "maxLength": 32 }
+      },
+      "required": ["schoolId", "termId", "studentId", "invoiceNumber", "totalKobo", "paidKobo", "balanceKobo", "status"]
+    },
+    "LedgerEntry": {
+      "title": "LedgerEntry",
+      "description": "Append-only financial ledger entry in integer kobo.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string", "maxLength": 128 },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "invoiceId": { "type": "string", "maxLength": 128 },
+        "entryType": {
+          "type": "string",
+          "enum": ["invoice_charge", "payment_receipt", "discount", "waiver", "credit", "refund", "reversal"]
+        },
+        "amountKobo": { "type": "integer" },
+        "referenceKey": { "type": "string", "maxLength": 128 },
+        "description": { "type": "string", "maxLength": 240 },
+        "actorUserId": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["schoolId", "entryType", "amountKobo", "referenceKey", "actorUserId"]
+    },
+    "AuditLogEntry": {
+      "title": "AuditLogEntry",
+      "description": "Append-only security and action audit log.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string", "maxLength": 128 },
+        "actorUserId": { "type": "string", "maxLength": 128 },
+        "actorRole": { "type": "string", "maxLength": 40 },
+        "action": { "type": "string", "maxLength": 80 },
+        "entityType": { "type": "string", "maxLength": 64 },
+        "entityId": { "type": "string", "maxLength": 128 },
+        "summary": { "type": "string", "maxLength": 320 }
+      },
+      "required": ["schoolId", "actorUserId", "actorRole", "action", "entityType", "summary"]
+    },
+    "NotificationOutbox": {
+      "title": "NotificationOutbox",
+      "description": "Deduplicated outbound notification queue item.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string", "maxLength": 128 },
+        "dedupeKey": { "type": "string", "maxLength": 160 },
+        "eventType": { "type": "string", "maxLength": 80 },
+        "channel": { "type": "string", "enum": ["whatsapp", "sms", "email"] },
+        "recipient": { "type": "string", "maxLength": 140 },
+        "status": { "type": "string", "enum": ["pending", "sent", "failed", "cancelled_stale", "not_connected"] }
+      },
+      "required": ["schoolId", "dedupeKey", "eventType", "channel", "recipient", "status"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Signed-in user profile and active school/role context."
+    },
+    "/schools/{schoolId}": {
+      "schema": { "$ref": "#/entities/School" },
+      "description": "School white-label configuration and academic defaults."
+    },
+    "/schools/{schoolId}/memberships/{memberId}": {
+      "schema": { "$ref": "#/entities/Membership" },
+      "description": "Tenant RBAC memberships keyed by user UID."
+    },
+    "/schools/{schoolId}/students/{studentId}": {
+      "schema": { "$ref": "#/entities/Student" },
+      "description": "Student roster records scoped to the school."
+    },
+    "/schools/{schoolId}/scoreSheets/{sheetId}": {
+      "schema": { "$ref": "#/entities/ScoreSheet" },
+      "description": "Printable score sheets and review/approval state machine."
+    },
+    "/schools/{schoolId}/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/Invoice" },
+      "description": "Term fee invoices stored in integer kobo."
+    },
+    "/schools/{schoolId}/ledgerEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/LedgerEntry" },
+      "description": "Append-only double-entry financial ledger."
+    },
+    "/schools/{schoolId}/auditLog/{entryId}": {
+      "schema": { "$ref": "#/entities/AuditLogEntry" },
+      "description": "Append-only immutable audit log."
+    },
+    "/schools/{schoolId}/notificationOutbox/{outboxId}": {
+      "schema": { "$ref": "#/entities/NotificationOutbox" },
+      "description": "Deduplicated outbound communication queue."
+    },
+    "/schools/{schoolId}/workspace/{docId}": {
+      "schema": { "$ref": "#/entities/School" },
+      "description": "Scoped operational state slices synced per tenant (sessions, terms, classes, subjects, grading, attendance, fees, access rules)."
+    }
+  }
+}

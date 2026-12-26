@@ -1,0 +1,252 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isBootstrapAdmin() {
+      return isSignedIn()
+        && request.auth.token.email == 'ebukachukeuemeka@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    function memberPath(schoolId) {
+      return /databases/$(database)/documents/schools/$(schoolId)/memberships/$(request.auth.uid);
+    }
+
+    function isSchoolMember(schoolId) {
+      return isSignedIn()
+        && (isBootstrapAdmin()
+          || (exists(memberPath(schoolId)) && get(memberPath(schoolId)).data.status == 'active'));
+    }
+
+    function hasSchoolRole(schoolId, roles) {
+      return isSignedIn()
+        && (isBootstrapAdmin()
+          || (exists(memberPath(schoolId))
+            && get(memberPath(schoolId)).data.status == 'active'
+            && get(memberPath(schoolId)).data.role in roles));
+    }
+
+    function isOwnerOrPrincipal(schoolId) {
+      return hasSchoolRole(schoolId, ['owner', 'principal']);
+    }
+
+    function isAdminOrLeadership(schoolId) {
+      return hasSchoolRole(schoolId, ['owner', 'principal', 'admin_officer']);
+    }
+
+    function isBursarOrLeadership(schoolId) {
+      return hasSchoolRole(schoolId, ['owner', 'principal', 'bursar']);
+    }
+
+    function isStaffMember(schoolId) {
+      return hasSchoolRole(schoolId, ['owner', 'principal', 'admin_officer', 'bursar', 'form_teacher', 'subject_teacher']);
+    }
+
+    function isValidSchool(data) {
+      return data.keys().hasAll(['name', 'slug', 'timezone', 'requireMfaForAdmins', 'ownerId'])
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && data.slug is string && data.slug.size() >= 2 && data.slug.size() <= 80
+        && data.timezone is string && data.timezone.size() <= 40
+        && data.requireMfaForAdmins is bool
+        && data.ownerId is string && data.ownerId.size() <= 128;
+    }
+
+    function isValidMembership(data, schoolId) {
+      return data.keys().hasAll(['schoolId', 'userId', 'role', 'status'])
+        && data.schoolId == schoolId
+        && data.userId is string && data.userId.size() <= 128
+        && data.role in ['owner', 'principal', 'admin_officer', 'bursar', 'form_teacher', 'subject_teacher', 'parent', 'student']
+        && data.status in ['invited', 'active', 'suspended'];
+    }
+
+    function isValidStudent(data, schoolId) {
+      return data.keys().hasAll(['schoolId', 'admissionNumber', 'surname', 'firstName', 'classId', 'status'])
+        && data.schoolId == schoolId
+        && data.admissionNumber is string && data.admissionNumber.size() >= 2 && data.admissionNumber.size() <= 40
+        && data.surname is string && data.surname.size() >= 1 && data.surname.size() <= 80
+        && data.firstName is string && data.firstName.size() >= 1 && data.firstName.size() <= 80
+        && data.status in ['active', 'promoted', 'transferred', 'withdrawn', 'graduated', 'alumni'];
+    }
+
+    function isValidScoreSheet(data, schoolId) {
+      return data.keys().hasAll(['schoolId', 'termId', 'mode', 'classId', 'status', 'qrToken', 'version'])
+        && data.schoolId == schoolId
+        && data.mode in ['student_multi_subject', 'class_subject']
+        && data.status in ['draft', 'submitted', 'form_reviewed', 'approved', 'published', 'rejected']
+        && data.qrToken is string && data.qrToken.size() <= 120
+        && data.version is int && data.version >= 1;
+    }
+
+    function isValidInvoice(data, schoolId) {
+      return data.keys().hasAll(['schoolId', 'termId', 'studentId', 'invoiceNumber', 'totalKobo', 'paidKobo', 'balanceKobo', 'status'])
+        && data.schoolId == schoolId
+        && data.totalKobo is int && data.totalKobo >= 0
+        && data.paidKobo is int && data.paidKobo >= 0
+        && data.balanceKobo is int
+        && data.status in ['draft', 'issued', 'partial', 'paid', 'void'];
+    }
+
+    function isValidLedgerEntry(data, schoolId) {
+      return data.keys().hasAll(['schoolId', 'entryType', 'amountKobo', 'referenceKey', 'actorUserId'])
+        && data.schoolId == schoolId
+        && data.entryType in ['invoice_charge', 'payment_receipt', 'discount', 'waiver', 'credit', 'refund', 'reversal']
+        && data.amountKobo is int
+        && data.referenceKey is string && data.referenceKey.size() >= 4 && data.referenceKey.size() <= 128
+        && data.actorUserId == request.auth.uid;
+    }
+
+    function isValidAuditLog(data, schoolId) {
+      return data.keys().hasAll(['schoolId', 'actorUserId', 'actorRole', 'action', 'entityType', 'summary'])
+        && data.schoolId == schoolId
+        && data.actorUserId == request.auth.uid
+        && data.action is string && data.action.size() <= 80
+        && data.entityType is string && data.entityType.size() <= 64
+        && data.summary is string && data.summary.size() <= 320;
+    }
+
+    // Connection probe doc used strictly for startup connectivity validation
+    match /test/connection {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // User profile: strictly private to owner or bootstrap admin
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isBootstrapAdmin());
+      allow list: if false;
+      allow create: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow update: if isSignedIn() && isValidId(userId) && request.auth.uid == userId
+        && incoming().uid == existing().uid;
+      allow delete: if false;
+    }
+
+    // School root tenant document
+    match /schools/{schoolId} {
+      allow get: if isValidId(schoolId) && isSchoolMember(schoolId);
+      allow list: if isSignedIn() && (isBootstrapAdmin() || resource.data.ownerId == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(schoolId)
+        && isValidSchool(incoming())
+        && incoming().ownerId == request.auth.uid;
+      allow update: if isValidId(schoolId)
+        && isOwnerOrPrincipal(schoolId)
+        && isValidSchool(incoming())
+        && incoming().ownerId == existing().ownerId;
+      allow delete: if false;
+
+      // Memberships (RBAC source of truth)
+      match /memberships/{memberId} {
+        allow get: if isValidId(memberId) && (request.auth.uid == memberId || isAdminOrLeadership(schoolId));
+        allow list: if isAdminOrLeadership(schoolId) && resource.data.schoolId == schoolId;
+        allow create: if isValidId(memberId)
+          && isValidMembership(incoming(), schoolId)
+          && (
+            isOwnerOrPrincipal(schoolId)
+            || (memberId == request.auth.uid && incoming().userId == request.auth.uid
+                && get(/databases/$(database)/documents/schools/$(schoolId)).data.ownerId == request.auth.uid)
+          );
+        allow update: if isValidId(memberId)
+          && isOwnerOrPrincipal(schoolId)
+          && isValidMembership(incoming(), schoolId)
+          && incoming().schoolId == existing().schoolId
+          && incoming().userId == existing().userId;
+        allow delete: if isValidId(memberId) && isOwnerOrPrincipal(schoolId);
+      }
+
+      // Students
+      match /students/{studentId} {
+        allow get: if isValidId(studentId) && isStaffMember(schoolId);
+        allow list: if isStaffMember(schoolId) && resource.data.schoolId == schoolId;
+        allow create: if isValidId(studentId) && isAdminOrLeadership(schoolId) && isValidStudent(incoming(), schoolId);
+        allow update: if isValidId(studentId) && isAdminOrLeadership(schoolId)
+          && isValidStudent(incoming(), schoolId)
+          && incoming().schoolId == existing().schoolId;
+        allow delete: if isValidId(studentId) && isOwnerOrPrincipal(schoolId);
+      }
+
+      // Score sheets (locked once approved/published unless owner/principal)
+      match /scoreSheets/{sheetId} {
+        allow get: if isValidId(sheetId) && isStaffMember(schoolId);
+        allow list: if isStaffMember(schoolId) && resource.data.schoolId == schoolId;
+        allow create: if isValidId(sheetId)
+          && hasSchoolRole(schoolId, ['owner', 'principal', 'admin_officer', 'form_teacher', 'subject_teacher'])
+          && isValidScoreSheet(incoming(), schoolId);
+        allow update: if isValidId(sheetId)
+          && isValidScoreSheet(incoming(), schoolId)
+          && incoming().schoolId == existing().schoolId
+          && (
+            isOwnerOrPrincipal(schoolId)
+            || (existing().status in ['draft', 'rejected', 'submitted', 'form_reviewed']
+                && hasSchoolRole(schoolId, ['form_teacher', 'subject_teacher', 'admin_officer']))
+          );
+        allow delete: if false;
+      }
+
+      // Invoices (bursar + leadership)
+      match /invoices/{invoiceId} {
+        allow get: if isValidId(invoiceId) && isBursarOrLeadership(schoolId);
+        allow list: if isBursarOrLeadership(schoolId) && resource.data.schoolId == schoolId;
+        allow create: if isValidId(invoiceId) && isBursarOrLeadership(schoolId) && isValidInvoice(incoming(), schoolId);
+        allow update: if isValidId(invoiceId) && isBursarOrLeadership(schoolId)
+          && isValidInvoice(incoming(), schoolId)
+          && incoming().schoolId == existing().schoolId;
+        allow delete: if false;
+      }
+
+      // Financial ledger entries: STRICTLY APPEND-ONLY
+      match /ledgerEntries/{entryId} {
+        allow get: if isValidId(entryId) && isBursarOrLeadership(schoolId);
+        allow list: if isBursarOrLeadership(schoolId) && resource.data.schoolId == schoolId;
+        allow create: if isValidId(entryId) && isBursarOrLeadership(schoolId) && isValidLedgerEntry(incoming(), schoolId);
+        allow update: if false;
+        allow delete: if false;
+      }
+
+      // Audit log: STRICTLY APPEND-ONLY
+      match /auditLog/{entryId} {
+        allow get: if isValidId(entryId) && isOwnerOrPrincipal(schoolId);
+        allow list: if isOwnerOrPrincipal(schoolId) && resource.data.schoolId == schoolId;
+        allow create: if isValidId(entryId) && isStaffMember(schoolId) && isValidAuditLog(incoming(), schoolId);
+        allow update: if false;
+        allow delete: if false;
+      }
+
+      // Notification outbox
+      match /notificationOutbox/{outboxId} {
+        allow get: if isValidId(outboxId) && isStaffMember(schoolId);
+        allow list: if isStaffMember(schoolId) && resource.data.schoolId == schoolId;
+        allow create: if isValidId(outboxId) && isStaffMember(schoolId) && incoming().schoolId == schoolId;
+        allow update: if isValidId(outboxId) && isBursarOrLeadership(schoolId) && incoming().schoolId == existing().schoolId;
+        allow delete: if false;
+      }
+
+      // Scoped school workspace slices (setup, classes, subjects, grading, attendance, access rules, fee structures, report cards)
+      match /workspace/{docId} {
+        allow get: if isValidId(docId) && isSchoolMember(schoolId);
+        allow list: if isSchoolMember(schoolId);
+        allow create, update: if isValidId(docId) && isStaffMember(schoolId);
+        allow delete: if false;
+      }
+    }
+  }
+}

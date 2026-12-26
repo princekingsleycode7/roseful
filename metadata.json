@@ -1,0 +1,6 @@
+{
+  "name": "Clasra",
+  "description": "White-label secondary school administration system for Nigerian schools: handwritten score sheet extraction, report cards, fee collection, result access, and parent notifications.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
