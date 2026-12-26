@@ -720,7 +720,7 @@ export function createInitialSeedState(schoolId = 'clasra-demo-college'): Worksp
         status: 'not_connected',
         scheduledFor: now,
         attempts: 1,
-        lastError: 'Termii SMS provider not connected (TERMII_API_KEY missing)',
+        lastError: 'SMS delivery service is not connected yet.',
         createdAt: now,
       },
     ],

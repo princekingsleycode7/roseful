@@ -410,7 +410,7 @@ export const FeesView: React.FC<FeesViewProps> = ({
   return (
     <div className="space-y-6">
       {/* Per-Term Filter Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="clasra-card rounded-[24px] p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
         <div>
           <div className="text-xs font-semibold text-[#5a606d]">Calculating totals for</div>
           <div className="font-display text-lg font-bold text-[#0f1117]">
@@ -422,7 +422,7 @@ export const FeesView: React.FC<FeesViewProps> = ({
             aria-label="Filter fees by term"
             value={selectedTermId}
             onChange={(e) => setSelectedTermId(e.target.value)}
-            className="rounded-full border border-[#dfe3ea] bg-white px-4 py-2 text-xs font-semibold text-[#0f1117]"
+            className="rounded-full border border-[#d3d7e5] bg-[#f8f9fd] px-4 py-2 text-xs font-semibold text-[#0f1117]"
           >
             {state.terms.map((t) => (
               <option key={t.id} value={t.id}>
@@ -444,40 +444,40 @@ export const FeesView: React.FC<FeesViewProps> = ({
       </div>
 
       {/* Per-Term KPI Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <div className="rounded-[22px] bg-[var(--clasra-sky)] p-4">
-          <div className="text-xs text-[#4f5d75]">Total Billed</div>
-          <div className="font-display text-xl font-bold text-[#141517] font-mono-num mt-1">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
+        <div className="clasra-kpi rounded-[22px] bg-[var(--clasra-sky)] p-4 sm:p-5">
+          <div className="text-xs font-semibold text-[#3f506b]">Total Billed</div>
+          <div className="font-display text-xl sm:text-2xl font-bold text-[#141517] font-mono-num mt-1">
             {formatNaira(totals.billed, { showKobo: false })}
           </div>
-          <div className="text-[11px] text-[#4f5d75] mt-1">
+          <div className="text-[11px] text-[#3f506b] mt-1">
             Discounts: {formatNaira(totals.discount, { showKobo: false })}
           </div>
         </div>
-        <div className="rounded-[22px] bg-[var(--clasra-mint)] p-4">
-          <div className="text-xs text-[#3b5e47]">Collected ({totals.pct}%)</div>
-          <div className="font-display text-xl font-bold text-[#141517] font-mono-num mt-1">
+        <div className="clasra-kpi rounded-[22px] bg-[var(--clasra-mint)] p-4 sm:p-5">
+          <div className="text-xs font-semibold text-[#2a5438]">Collected ({totals.pct}%)</div>
+          <div className="font-display text-xl sm:text-2xl font-bold text-[#141517] font-mono-num mt-1">
             {formatNaira(totals.collected, { showKobo: false })}
           </div>
-          <div className="text-[11px] text-[#3b5e47] mt-1">
+          <div className="text-[11px] text-[#2a5438] mt-1">
             {totals.paidCount} paid · {totals.partialCount} partial
           </div>
         </div>
-        <div className="rounded-[22px] bg-[var(--clasra-butter)] p-4">
-          <div className="text-xs text-[#6b5614]">Outstanding Balance</div>
-          <div className="font-display text-xl font-bold text-[#141517] font-mono-num mt-1">
+        <div className="clasra-kpi rounded-[22px] bg-[var(--clasra-butter)] p-4 sm:p-5">
+          <div className="text-xs font-semibold text-[#5f4a0c]">Outstanding Balance</div>
+          <div className="font-display text-xl sm:text-2xl font-bold text-[#141517] font-mono-num mt-1">
             {formatNaira(totals.balance, { showKobo: false })}
           </div>
-          <div className="text-[11px] text-[#6b5614] mt-1">
+          <div className="text-[11px] text-[#5f4a0c] mt-1">
             {totals.unpaidCount} unpaid invoice(s)
           </div>
         </div>
-        <div className="rounded-[22px] bg-[var(--clasra-lavender)] p-4">
-          <div className="text-xs text-[#544775]">Overpayment Credits</div>
-          <div className="font-display text-xl font-bold text-[#141517] font-mono-num mt-1">
+        <div className="clasra-kpi rounded-[22px] bg-[var(--clasra-lavender)] p-4 sm:p-5">
+          <div className="text-xs font-semibold text-[#483a6d]">Overpayment Credits</div>
+          <div className="font-display text-xl sm:text-2xl font-bold text-[#141517] font-mono-num mt-1">
             {formatNaira(totals.credit, { showKobo: false })}
           </div>
-          <div className="text-[11px] text-[#544775] mt-1">
+          <div className="text-[11px] text-[#483a6d] mt-1">
             {termPayments.length} payment(s) posted
           </div>
         </div>
@@ -493,13 +493,13 @@ export const FeesView: React.FC<FeesViewProps> = ({
       )}
 
       {/* Fee Structure & Term Payment Settings */}
-      <section className="rounded-[24px] border border-[var(--clasra-line)] p-5 sm:p-6 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      <section className="clasra-card rounded-[26px] p-5 sm:p-6 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#eceff6]">
           <div>
             <h2 className="font-display text-lg font-bold text-[#141517]">
               Fee Structures &amp; Payable Items ({selectedTermLabel})
             </h2>
-            <p className="text-xs text-[#666b75]">
+            <p className="text-xs text-[#5a606d] mt-0.5">
               Set tuition, levies, exam fees, PTA, or optional items per class and term. Syncing recalculates invoices accurately in integer kobo.
             </p>
           </div>
@@ -507,7 +507,7 @@ export const FeesView: React.FC<FeesViewProps> = ({
             <button
               type="button"
               onClick={openNewStructure}
-              className="inline-flex items-center gap-1.5 rounded-full border border-[#dfe3ea] px-4 py-2 text-xs font-semibold text-[#0f1117] hover:bg-[#f6f7f9]"
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#cfd4e3] bg-[#f8f9fd] px-4 py-2 text-xs font-semibold text-[#0f1117] hover:bg-[#eef0f8]"
             >
               <Plus className="w-3.5 h-3.5" /> Add fee schedule
             </button>
@@ -672,8 +672,8 @@ export const FeesView: React.FC<FeesViewProps> = ({
             <p className="text-xs text-[#666b75]">Click &ldquo;Set Term Fees&rdquo; to add tuition, levies, and payable items.</p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {termStructures.map((fs) => {
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            {termStructures.map((fs, idx) => {
               const mandatoryTotal = fs.items
                 .filter((i) => !i.isOptional)
                 .reduce((s, i) => addKobo(s, i.amountKobo), 0);
@@ -682,72 +682,97 @@ export const FeesView: React.FC<FeesViewProps> = ({
                   ? 'All Classes'
                   : state.classes.find((c) => c.id === fs.classId)?.name || fs.classId;
               const termName = state.terms.find((t) => t.id === fs.termId)?.name || 'Term';
+              const headerTones = [
+                'bg-[#e9f2ff] border-b-[#cfe1fc] text-[#12335f]',
+                'bg-[#efeaff] border-b-[#ddd1fb] text-[#2d1e5e]',
+                'bg-[#e7f8ee] border-b-[#c5ebd5] text-[#194d2f]',
+                'bg-[#fff5dc] border-b-[#f4dfa8] text-[#5e460c]',
+                'bg-[#fdeaf7] border-b-[#f6c8e8] text-[#611d4a]',
+              ];
+              const headerTone = headerTones[idx % headerTones.length];
               return (
-                <div key={fs.id} className="rounded-2xl border border-[#eceef2] bg-white p-4 space-y-3">
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="text-sm font-bold text-[#0f1117]">{fs.name}</div>
-                      <div className="text-[11px] text-[#666b75]">
-                        {className} · {termName} · Due {fs.dueDate}
+                <article
+                  key={fs.id}
+                  className="clasra-subcard rounded-[22px] overflow-hidden flex flex-col justify-between"
+                >
+                  <div>
+                    {/* Distinct colored header band so sibling class cards never blur together */}
+                    <div className={`px-5 py-4 border-b flex items-start justify-between gap-3 ${headerTone}`}>
+                      <div className="min-w-0">
+                        <div className="font-display text-base font-bold text-[#0f1117] truncate">
+                          {fs.name}
+                        </div>
+                        <div className="text-[11px] font-medium opacity-80 mt-0.5">
+                          {className} · {termName} · Due {fs.dueDate}
+                        </div>
+                      </div>
+                      <div className="text-right font-mono-num shrink-0 bg-white/80 rounded-xl px-3 py-1.5 border border-black/5">
+                        <div className="text-sm font-bold text-[#0f1117]">
+                          {formatNaira(mandatoryTotal, { showKobo: false })}
+                        </div>
+                        <div className="text-[10px] text-[#5a606d]">mandatory / student</div>
                       </div>
                     </div>
-                    <div className="text-right font-mono-num">
-                      <div className="text-sm font-bold text-[#0f1117]">
-                        {formatNaira(mandatoryTotal, { showKobo: false })}
+
+                    {/* Crisp grouped line items */}
+                    <div className="p-4 sm:p-5">
+                      <div className="clasra-panel-soft rounded-2xl px-4 py-1 divide-y divide-[#e4e7f1] text-xs">
+                        {fs.items.map((it) => (
+                          <div key={it.id} className="py-2 flex items-center justify-between gap-2">
+                            <span className="text-[#343a46] font-medium">
+                              {it.label}
+                              {it.isOptional && (
+                                <span className="ml-1.5 text-[10px] font-normal text-[#7a8190]">(optional)</span>
+                              )}
+                            </span>
+                            <span className="font-mono-num font-bold text-[#0f1117]">
+                              {formatNaira(it.amountKobo, { showKobo: false })}
+                            </span>
+                          </div>
+                        ))}
                       </div>
-                      <div className="text-[10px] text-[#8a909b]">mandatory / student</div>
                     </div>
                   </div>
-                  <div className="divide-y divide-[#f5f6f8] text-xs">
-                    {fs.items.map((it) => (
-                      <div key={it.id} className="py-1.5 flex items-center justify-between gap-2">
-                        <span className="text-[#4b515c]">
-                          {it.label}
-                          {it.isOptional && (
-                            <span className="ml-1.5 text-[10px] text-[#8a909b]">(optional)</span>
-                          )}
-                        </span>
-                        <span className="font-mono-num font-semibold text-[#141517]">
-                          {formatNaira(it.amountKobo, { showKobo: false })}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
+
                   {canManageFees && (
-                    <div className="flex flex-wrap items-center gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => handleGenerateFromStructure(fs, false)}
-                        className="rounded-full bg-[#0f1117] text-white px-3.5 py-1.5 text-[11px] font-semibold"
-                      >
-                        Generate missing
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleGenerateFromStructure(fs, true)}
-                        className="rounded-full border border-[#dfe3ea] px-3 py-1.5 text-[11px] font-semibold text-[#141517] hover:bg-[#f6f7f9]"
-                      >
-                        Recalculate term invoices
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => openEditStructure(fs)}
-                        aria-label={`Edit ${fs.name}`}
-                        className="p-1.5 rounded-full border border-[#dfe3ea] text-[#4b515c] hover:text-[#0f1117]"
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onDeleteFeeStructure(fs.id)}
-                        aria-label={`Delete ${fs.name}`}
-                        className="p-1.5 rounded-full border border-[#f0c7c2] text-[#b83220] hover:bg-[#fef2f0]"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                    <div className="px-4 sm:px-5 py-3.5 bg-[#fafbfe] border-t border-[#e8ebf4] flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleGenerateFromStructure(fs, false)}
+                          className="rounded-full bg-[#0f1117] text-white px-3.5 py-1.5 text-[11px] font-semibold hover:opacity-90"
+                        >
+                          Generate missing
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleGenerateFromStructure(fs, true)}
+                          className="rounded-full border border-[#cfd4e3] bg-white px-3 py-1.5 text-[11px] font-semibold text-[#141517] hover:bg-[#f1f3f9]"
+                        >
+                          Recalculate term invoices
+                        </button>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openEditStructure(fs)}
+                          aria-label={`Edit ${fs.name}`}
+                          className="p-2 rounded-full border border-[#cfd4e3] bg-white text-[#4b515c] hover:text-[#0f1117] hover:bg-[#f1f3f9]"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteFeeStructure(fs.id)}
+                          aria-label={`Delete ${fs.name}`}
+                          className="p-2 rounded-full border border-[#f0c7c2] bg-white text-[#b83220] hover:bg-[#fef2f0]"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
                   )}
-                </div>
+                </article>
               );
             })}
           </div>
@@ -756,7 +781,7 @@ export const FeesView: React.FC<FeesViewProps> = ({
 
       {/* Result Access / Checker Fee Control */}
       {canManageFees && termAccessRule && onUpdateAccessRule && (
-        <section className="rounded-[24px] bg-[var(--clasra-sky)]/55 border border-[#d6e7fa] p-5 flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+        <section className="clasra-kpi rounded-[24px] bg-[var(--clasra-sky)]/80 border border-[#bfd7f8] p-5 sm:p-6 flex flex-col lg:flex-row lg:items-end justify-between gap-4">
           <div className="space-y-1">
             <h2 className="font-display text-base font-bold text-[#0f1117]">
               Result Checker / Portal Payment Setting
@@ -809,8 +834,8 @@ export const FeesView: React.FC<FeesViewProps> = ({
 
       {/* Payment Recording & Paystack Status */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
-        <section className="xl:col-span-7 rounded-[24px] border border-[#eceef2] p-5 sm:p-6 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+        <section className="xl:col-span-7 clasra-card rounded-[26px] p-5 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#eceff6]">
             <h2 className="font-display text-lg font-bold text-[#141517]">Record Offline / Bank Payment</h2>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -874,7 +899,7 @@ export const FeesView: React.FC<FeesViewProps> = ({
           )}
         </section>
 
-        <section className="xl:col-span-5 rounded-[24px] bg-[#141517] text-white p-6 flex flex-col justify-between gap-4">
+        <section className="xl:col-span-5 rounded-[26px] bg-[#141517] text-white p-6 shadow-[0_14px_32px_-16px_rgba(15,17,23,0.45)] flex flex-col justify-between gap-4">
           <div>
             <div className="flex items-center justify-between">
               <h2 className="font-display text-lg font-bold">Online Payment Checkout</h2>
@@ -969,8 +994,8 @@ export const FeesView: React.FC<FeesViewProps> = ({
       )}
 
       {/* Invoices Table */}
-      <section className="rounded-[24px] border border-[#eceef2] p-5 sm:p-6 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      <section className="clasra-card rounded-[26px] p-5 sm:p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#eceff6]">
           <h2 className="font-display text-lg font-bold text-[#141517]">
             Invoices &amp; Receipts ({filteredInvoices.length})
           </h2>
@@ -979,27 +1004,27 @@ export const FeesView: React.FC<FeesViewProps> = ({
             placeholder="Search student or invoice..."
             value={invoiceSearch}
             onChange={(e) => setInvoiceSearch(e.target.value)}
-            className="rounded-full border border-[#dfe3ea] px-4 py-1.5 text-xs w-full sm:w-64"
+            className="rounded-full border border-[#d3d7e5] bg-[#f8f9fd] px-4 py-1.5 text-xs w-full sm:w-64 focus:bg-white focus:outline-none focus:border-[#0f1117]"
           />
         </div>
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto rounded-2xl border border-[#e4e7f1]">
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="text-xs text-[#8a909b] border-b border-[#f0f2f5]">
-                <th className="py-2 pr-3 font-medium">Student</th>
-                <th className="py-2 pr-3 font-medium">Invoice</th>
-                <th className="py-2 pr-3 font-medium text-right">Total</th>
-                <th className="py-2 pr-3 font-medium text-right">Paid</th>
-                <th className="py-2 pr-3 font-medium text-right">Balance</th>
-                <th className="py-2 font-medium text-right">Actions</th>
+              <tr className="text-xs text-[#5a606d] bg-[#f6f7fc] border-b border-[#e4e7f1]">
+                <th className="py-2.5 pl-4 pr-3 font-semibold">Student</th>
+                <th className="py-2.5 pr-3 font-semibold">Invoice</th>
+                <th className="py-2.5 pr-3 font-semibold text-right">Total</th>
+                <th className="py-2.5 pr-3 font-semibold text-right">Paid</th>
+                <th className="py-2.5 pr-3 font-semibold text-right">Balance</th>
+                <th className="py-2.5 pr-4 font-semibold text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#f5f6f8] text-sm">
+            <tbody className="divide-y divide-[#eceff6] text-sm bg-white">
               {visibleInvoices.map((inv) => {
                 const payment = state.payments.find((p) => p.invoiceId === inv.id);
                 return (
-                  <tr key={inv.id}>
-                    <td className="py-3 pr-3 font-semibold text-[#141517]">
+                  <tr key={inv.id} className="hover:bg-[#fafbfe]">
+                    <td className="py-3 pl-4 pr-3 font-semibold text-[#141517]">
                       {onOpenStudent ? (
                         <button
                           type="button"
@@ -1016,7 +1041,7 @@ export const FeesView: React.FC<FeesViewProps> = ({
                     <td className="py-3 pr-3 text-right font-mono-num">{formatNaira(inv.totalKobo, { showKobo: false })}</td>
                     <td className="py-3 pr-3 text-right font-mono-num text-[#1c8549]">{formatNaira(inv.paidKobo, { showKobo: false })}</td>
                     <td className="py-3 pr-3 text-right font-mono-num font-bold text-[#141517]">{formatNaira(inv.balanceKobo, { showKobo: false })}</td>
-                    <td className="py-3 text-right whitespace-nowrap space-x-1.5">
+                    <td className="py-3 pr-4 text-right whitespace-nowrap space-x-1.5">
                       {canManageFees && onAdjustInvoice && (
                         <button
                           type="button"
@@ -1063,37 +1088,37 @@ export const FeesView: React.FC<FeesViewProps> = ({
       </section>
 
       {/* Append-Only Ledger & Reconciliation */}
-      <section className="rounded-[24px] border border-[#eceef2] p-5 sm:p-6 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+      <section className="clasra-card rounded-[26px] p-5 sm:p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#eceff6]">
           <div>
             <h2 className="font-display text-lg font-bold text-[#141517]">Append-Only Ledger (Integer Kobo)</h2>
-            <p className="text-xs text-[#666b75]">Corrections post reversing entries — prior entries are never mutated or deleted.</p>
+            <p className="text-xs text-[#5a606d] mt-0.5">Corrections post reversing entries — prior entries are never mutated or deleted.</p>
           </div>
-          <span className="text-xs font-semibold text-[#1c8549]">
+          <span className="rounded-full bg-[var(--clasra-mint)] px-3 py-1 text-xs font-semibold text-[#1c6b3a]">
             Reconciliation mismatches: {reconciliation.length}
           </span>
         </div>
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto rounded-2xl border border-[#e4e7f1]">
           <table className="w-full text-left text-xs">
             <thead>
-              <tr className="text-[#8a909b] border-b border-[#f0f2f5]">
-                <th className="py-2 pr-3 font-medium">Reference Key</th>
-                <th className="py-2 pr-3 font-medium">Type</th>
-                <th className="py-2 pr-3 font-medium">Description</th>
-                <th className="py-2 pr-3 font-medium text-right">Amount</th>
-                <th className="py-2 font-medium text-right">Action</th>
+              <tr className="text-[#5a606d] bg-[#f6f7fc] border-b border-[#e4e7f1]">
+                <th className="py-2.5 pl-4 pr-3 font-semibold">Reference Key</th>
+                <th className="py-2.5 pr-3 font-semibold">Type</th>
+                <th className="py-2.5 pr-3 font-semibold">Description</th>
+                <th className="py-2.5 pr-3 font-semibold text-right">Amount</th>
+                <th className="py-2.5 pr-4 font-semibold text-right">Action</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#f5f6f8]">
+            <tbody className="divide-y divide-[#eceff6] bg-white">
               {state.ledgerEntries.slice(0, 40).map((le) => (
-                <tr key={le.id}>
-                  <td className="py-2.5 pr-3 font-mono-num text-[#141517] whitespace-nowrap">{le.referenceKey}</td>
+                <tr key={le.id} className="hover:bg-[#fafbfe]">
+                  <td className="py-2.5 pl-4 pr-3 font-mono-num text-[#141517] whitespace-nowrap">{le.referenceKey}</td>
                   <td className="py-2.5 pr-3 capitalize text-[#566276]">{String(le.entryType).replace('_', ' ')}</td>
                   <td className="py-2.5 pr-3 text-[#4b515c]">{le.description}</td>
                   <td className={`py-2.5 pr-3 text-right font-mono-num font-semibold whitespace-nowrap ${le.amountKobo < 0 ? 'text-[#1c8549]' : 'text-[#141517]'}`}>
                     {formatNaira(le.amountKobo)}
                   </td>
-                  <td className="py-2.5 text-right">
+                  <td className="py-2.5 pr-4 text-right">
                     {canManageFees && String(le.entryType) === 'payment_receipt' && (
                       <button
                         type="button"

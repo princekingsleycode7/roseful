@@ -217,7 +217,7 @@ export const PeopleView: React.FC<PeopleViewProps> = ({
 
       {/* Add Student Drawer */}
       {subTab === 'students' && showAdd && (
-        <form onSubmit={handleCreateStudent} className="rounded-[24px] bg-[var(--clasra-sky)] p-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <form onSubmit={handleCreateStudent} className="clasra-kpi rounded-[26px] bg-[var(--clasra-sky)] p-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <input required placeholder="Admission No." value={admNo} onChange={(e) => setAdmNo(e.target.value)} className="rounded-xl bg-white border border-[#dbe4f2] px-3 py-2 text-sm font-mono-num" />
           <input required placeholder="Surname" value={surname} onChange={(e) => setSurname(e.target.value)} className="rounded-xl bg-white border border-[#dbe4f2] px-3 py-2 text-sm" />
           <input required placeholder="First name" value={firstName} onChange={(e) => setFirstName(e.target.value)} className="rounded-xl bg-white border border-[#dbe4f2] px-3 py-2 text-sm" />
@@ -290,7 +290,7 @@ export const PeopleView: React.FC<PeopleViewProps> = ({
             : null;
 
         return (
-          <div className="rounded-[24px] border border-[#eceef2] bg-white p-5 sm:p-6 space-y-5">
+          <div className="clasra-card rounded-[26px] p-5 sm:p-6 space-y-5">
             <button
               type="button"
               onClick={() => selectStudent(null)}
@@ -387,7 +387,7 @@ export const PeopleView: React.FC<PeopleViewProps> = ({
             </div>
 
             {/* Attached Results & Report Cards Section */}
-            <section className="rounded-[22px] border border-[#e3dbfb] bg-[#faf8ff] p-4 sm:p-5 space-y-3">
+            <section className="clasra-subcard rounded-[22px] border-[#ddd4f9] bg-[#faf8ff] p-4 sm:p-5 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <FileCheck2 className="w-4 h-4 text-[#312266]" />
@@ -530,7 +530,7 @@ export const PeopleView: React.FC<PeopleViewProps> = ({
             {/* Fees & Attendance Side-by-Side */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               {/* Fees & Payment History */}
-              <section className="rounded-[22px] border border-[#eceef2] p-4 space-y-3">
+              <section className="clasra-subcard rounded-[22px] p-4 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <Wallet className="w-4 h-4 text-[#0f1117]" />
@@ -613,7 +613,7 @@ export const PeopleView: React.FC<PeopleViewProps> = ({
 
               {/* Attendance & Guardian Summary */}
               <div className="space-y-4">
-                <section className="rounded-[22px] border border-[#eceef2] p-4 space-y-2.5">
+                <section className="clasra-subcard rounded-[22px] p-4 space-y-2.5">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
                       <CalendarCheck2 className="w-4 h-4 text-[#0f1117]" />
@@ -648,7 +648,7 @@ export const PeopleView: React.FC<PeopleViewProps> = ({
                 </section>
 
                 {guardian && (
-                  <div className="rounded-[22px] border border-[#eceef2] p-4 space-y-1.5">
+                  <div className="clasra-subcard rounded-[22px] p-4 space-y-1.5">
                     <div className="text-xs font-semibold text-[#8a909b]">Parent / Guardian</div>
                     <div className="text-sm font-bold text-[#141517]">
                       {guardian.fullName} <span className="font-normal text-[#666b75]">· {guardian.relationship}</span>
@@ -745,7 +745,7 @@ export const PeopleView: React.FC<PeopleViewProps> = ({
             </select>
           </div>
 
-          <div className="rounded-[24px] border border-[#eceef2] bg-white divide-y divide-[#f2f4f7] overflow-hidden">
+          <div className="clasra-card rounded-[26px] divide-y divide-[#eceff6] overflow-hidden">
             {filteredStudents.length === 0 ? (
               <p className="p-6 text-center text-xs text-[#8a909b]">No matching students found.</p>
             ) : (
@@ -788,7 +788,7 @@ export const PeopleView: React.FC<PeopleViewProps> = ({
 
       {/* Atomic CSV Bulk Import */}
       {subTab === 'import' && (
-        <div className="rounded-[24px] border border-[#eceef2] p-6 space-y-5">
+        <div className="clasra-card rounded-[26px] p-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="font-display text-lg font-bold text-[#141517]">Atomic CSV Student Import</h2>
@@ -880,7 +880,7 @@ export const PeopleView: React.FC<PeopleViewProps> = ({
       {subTab === 'staff' && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {state.staff.map((stf) => (
-            <div key={stf.id} className="rounded-[24px] border border-[#eceef2] p-5 flex items-start justify-between gap-3">
+            <div key={stf.id} className="clasra-card rounded-[24px] p-5 flex items-start justify-between gap-3">
               <div>
                 <div className="font-display text-base font-bold text-[#141517]">{stf.fullName}</div>
                 <div className="text-xs text-[#666b75] mt-0.5">{stf.jobTitle} · {stf.staffCode}</div>
@@ -894,7 +894,7 @@ export const PeopleView: React.FC<PeopleViewProps> = ({
 
       {/* Restricted Health & Discipline Notes (NDPA 2023) */}
       {subTab === 'restricted' && (
-        <div className="rounded-[24px] border border-[#eceef2] p-6 space-y-5">
+        <div className="clasra-card rounded-[26px] p-6 space-y-5">
           {!canViewRestricted ? (
             <div className="rounded-2xl bg-[var(--clasra-butter)] p-5 text-sm text-[#6b5614] flex items-center gap-2.5">
               <ShieldAlert className="w-5 h-5 shrink-0" />

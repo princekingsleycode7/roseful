@@ -481,6 +481,15 @@ export interface HealthNote {
   createdAt: string;
 }
 
+export interface AiChatMessage {
+  id: string;
+  role: 'assistant' | 'user';
+  text: string;
+  createdAt: string; // ISO timestamp
+  viaVoice?: boolean;
+  scope?: 'class' | 'exam' | 'system';
+}
+
 export interface WorkspaceState {
   school: SchoolConfig;
   sessions: AcademicSession[];
@@ -506,6 +515,8 @@ export interface WorkspaceState {
   attendance: AttendanceRecord[];
   timetable: TimetableSlot[];
   examTimetable?: ExamTimetableSlot[];
+  timetableChatHistory?: Record<string, AiChatMessage[]>;
+  aiAssistantHistory?: AiChatMessage[];
   auditLog: AuditLogEntry[];
   healthNotes: HealthNote[];
   mfaVerifiedSession: boolean;

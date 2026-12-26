@@ -12,7 +12,9 @@ import {
   MessageSquare,
   MoreHorizontal,
   Search,
+  Send,
   Settings,
+  Sparkles,
   Users,
   Wallet,
   WifiOff,
@@ -31,11 +33,13 @@ import { createInitialSeedState } from './lib/seedData';
 import { createBlankSchoolState } from './lib/blankState';
 import { createRosefulDemoState, ROSEFUL_DEMO_EMAIL } from './lib/rosefulDemoData';
 import { applySchoolTheme } from './domain/theme';
+import { formatNaira } from './domain/money';
 import { applyPaymentIdempotent, buildReversingLedgerEntry } from './domain/fees';
 import { canTransitionSheetStatus } from './domain/assessment';
 import { resolveGrade } from './domain/grading';
 import {
   AccessRule,
+  AiChatMessage,
   AppRole,
   AttendanceRecord,
   ExamTimetableSlot,
@@ -212,12 +216,14 @@ function ClasraApp() {
   };
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [searchMode, setSearchMode] = useState<'search' | 'ai'>('search');
+  const [aiQueryBusy, setAiQueryBusy] = useState(false);
   const [providers, setProviders] = useState<ProviderStatusMap>({
-    geminiVision: { name: 'Gemini Vision Extraction', connected: false, envVar: 'GEMINI_API_KEY' },
-    paystack: { name: 'Paystack Payments', connected: false, envVar: 'PAYSTACK_SECRET_KEY' },
-    termii: { name: 'Termii SMS', connected: false, envVar: 'TERMII_API_KEY' },
-    whatsapp: { name: 'WhatsApp Cloud API', connected: false, envVar: 'WHATSAPP_ACCESS_TOKEN' },
-    resend: { name: 'Resend Email', connected: false, envVar: 'RESEND_API_KEY' },
+    geminiVision: { name: 'Gemini Vision Extraction', connected: false },
+    paystack: { name: 'Paystack Payments', connected: false },
+    termii: { name: 'Termii SMS', connected: false },
+    whatsapp: { name: 'WhatsApp Cloud API', connected: false },
+    resend: { name: 'Resend Email', connected: false },
   });
   const [installPrompt, setInstallPrompt] = useState<any>(null);
   const [adminAuthLoading, setAdminAuthLoading] = useState(true);
@@ -236,9 +242,26 @@ function ClasraApp() {
     setAdminUser(u);
     setSuperAdminMode(u.role === 'super_admin' ? 'console' : 'workspace');
     setAdminNeedsSetup(false);
+    // Load latest persisted workspace from server database
+    const isRosefulDemo =
+      u.role === 'school_admin' && u.email.trim().toLowerCase() === ROSEFUL_DEMO_EMAIL;
+    apiFetch('/api/workspace')
+      .then((r) => r.json())
+      .then((d) => {
+        const savedWs = d?.workspace as WorkspaceState | null;
+        if (
+          d?.exists &&
+          savedWs &&
+          savedWs.school?.id &&
+          (!isRosefulDemo || (savedWs.students?.length || 0) >= 100)
+        ) {
+          setState(savedWs);
+        }
+      })
+      .catch(() => {
+        // stay with local workspace if offline
+      });
     if (auth.currentUser) {
-      const isRosefulDemo =
-        u.role === 'school_admin' && u.email.trim().toLowerCase() === ROSEFUL_DEMO_EMAIL;
       loadWorkspaceFromFirestore(workspace.school.id)
         .then((remote) => {
           if (
@@ -250,7 +273,7 @@ function ClasraApp() {
           }
         })
         .catch(() => {
-          // stay with local workspace if remote doc not yet saved
+          // stay with local/server workspace if remote doc not yet saved
         });
     }
   };
@@ -309,8 +332,9 @@ function ClasraApp() {
     };
   }, []);
 
-  // Persist locally to the active school's isolated key, apply theme, and sync to public portal
+  // Persist locally, mirror to server database (results, timetables, fees, chat history), and sync public portal
   useEffect(() => {
+    let timer: number | undefined;
     if (activeStorageKey && adminUser) {
       try {
         localStorage.setItem(activeStorageKey, JSON.stringify(state));
@@ -318,14 +342,24 @@ function ClasraApp() {
         // ignore storage quota errors
       }
       if (getAuthToken() && state.school?.id && state.school.id !== 'clasra-neutral') {
-        apiFetch('/api/public/results/sync', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ workspace: state }),
-        }).catch(() => {});
+        timer = window.setTimeout(() => {
+          apiFetch('/api/workspace', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ workspace: state }),
+          }).catch(() => {});
+          apiFetch('/api/public/results/sync', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ workspace: state }),
+          }).catch(() => {});
+        }, 350);
       }
     }
     applySchoolTheme(state.school);
+    return () => {
+      if (timer) window.clearTimeout(timer);
+    };
   }, [state, activeStorageKey, adminUser]);
 
   const mutateState = (updater: (prev: WorkspaceState) => WorkspaceState, audit?: { action: string; entityType: string; summary: string }) => {
@@ -579,8 +613,8 @@ function ClasraApp() {
           </div>
         </aside>
 
-        {/* Rounded Pure-White Inner Workspace Panel */}
-        <main className="flex-1 bg-[var(--clasra-surface)] sm:my-3 sm:mr-3 sm:rounded-[28px] flex flex-col min-w-0 pb-28 md:pb-6">
+        {/* Rounded Soft-Canvas Inner Workspace Panel */}
+        <main className="flex-1 bg-[var(--clasra-canvas)] sm:my-3 sm:mr-3 sm:rounded-[28px] shadow-[0_18px_48px_-24px_rgba(15,17,23,0.18)] flex flex-col min-w-0 pb-28 md:pb-6">
           {/* Header Bar */}
           <header className="px-5 sm:px-8 pt-6 pb-5 flex flex-wrap items-center justify-between gap-4 no-print">
             <div className="flex items-center gap-3 min-w-0">
@@ -1152,6 +1186,15 @@ function ClasraApp() {
                     { action: 'exam_timetable.updated', entityType: 'exam_timetable', summary: `Saved ${slots.length} exam timetable slot(s)` }
                   )
                 }
+                onSaveTimetableChat={(historyKey: string, messages: AiChatMessage[]) =>
+                  mutateState((prev) => ({
+                    ...prev,
+                    timetableChatHistory: {
+                      ...(prev.timetableChatHistory || {}),
+                      [historyKey]: messages,
+                    },
+                  }))
+                }
               />
             )}
           </div>
@@ -1261,50 +1304,301 @@ function ClasraApp() {
         )}
       </div>
 
-      {/* Global Search Modal */}
-      {showSearch && (
-        <div className="fixed inset-0 z-50 bg-[#141517]/50 flex items-start justify-center pt-24 p-4">
-          <div className="bg-white rounded-[26px] max-w-lg w-full p-5 shadow-xl space-y-3">
-            <div className="flex items-center gap-2 border-b border-[#eceef2] pb-3">
-              <Search className="w-4 h-4 text-[#8a909b]" />
-              <input
-                autoFocus
-                type="text"
-                placeholder="Search students, score sheet tokens, invoices..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="flex-1 text-sm focus:outline-none"
-              />
-              <button type="button" onClick={() => setShowSearch(false)} aria-label="Close search">
-                <X className="w-4 h-4 text-[#8a909b]" />
-              </button>
-            </div>
-            <div className="divide-y divide-[#f2f4f7]">
-              {searchHits.length === 0 ? (
-                <p className="py-6 text-center text-xs text-[#8a909b]">
-                  Type a name, admission number, QR token, or invoice number.
-                </p>
+      {/* Global Search + Ask AI Intelligence Modal */}
+      {showSearch && (() => {
+        const aiHistory = state.aiAssistantHistory || [];
+        const buildSnapshot = () => {
+          const currentTerm = state.terms.find((t) => t.isCurrent) || state.terms[0];
+          const termInvoices = currentTerm
+            ? state.invoices.filter((i) => i.termId === currentTerm.id)
+            : state.invoices;
+          const activeInv = termInvoices.length > 0 ? termInvoices : state.invoices;
+          const totalBilled = activeInv.reduce((s, i) => s + i.totalKobo, 0);
+          const totalPaid = activeInv.reduce((s, i) => s + i.paidKobo, 0);
+          const totalBal = activeInv.reduce((s, i) => s + i.balanceKobo, 0);
+          const topDebtors = [...activeInv]
+            .filter((i) => i.balanceKobo > 0)
+            .sort((a, b) => b.balanceKobo - a.balanceKobo)
+            .slice(0, 10)
+            .map((i) => ({ student: i.studentName, invoice: i.invoiceNumber, balance: formatNaira(i.balanceKobo, { showKobo: false }) }));
+          const currentCards = state.reportCards.filter((rc) => rc.status === 'current');
+          const topStudents = [...currentCards]
+            .sort((a, b) => b.averageScore - a.averageScore)
+            .slice(0, 10)
+            .map((rc) => ({ name: rc.studentName, class: rc.className, average: `${rc.averageScore.toFixed(1)}%`, position: rc.position }));
+          const today = '2026-12-18';
+          const attCounts = {
+            present: state.attendance.filter((a) => a.date === today && a.status === 'present').length,
+            late: state.attendance.filter((a) => a.date === today && a.status === 'late').length,
+            absent: state.attendance.filter((a) => a.date === today && a.status === 'absent').length,
+            excused: state.attendance.filter((a) => a.date === today && a.status === 'excused').length,
+          };
+          const absentNames = state.attendance
+            .filter((a) => a.date === today && (a.status === 'absent' || a.status === 'excused'))
+            .slice(0, 15)
+            .map((a) => state.students.find((s) => s.id === a.studentId))
+            .filter(Boolean)
+            .map((s) => `${s!.surname} ${s!.firstName}`);
+          return {
+            school: { name: state.school.name, code: state.school.code, currentTerm: currentTerm?.name },
+            counts: {
+              students: state.students.length,
+              classes: state.classes.map((c) => c.name),
+              staff: state.staff.length,
+              publishedReportCards: currentCards.length,
+              scoreSheetsTotal: state.scoreSheets.length,
+              scoreSheetsPending: state.scoreSheets.filter((s) => s.status !== 'published').map((s) => ({ qr: s.qrToken, status: s.status })),
+              timetableSlots: state.timetable.length,
+              examTimetableSlots: (state.examTimetable || []).length,
+              outboxMessages: state.outbox.length,
+            },
+            feesSummary: {
+              billed: formatNaira(totalBilled, { showKobo: false }),
+              collected: formatNaira(totalPaid, { showKobo: false }),
+              outstanding: formatNaira(totalBal, { showKobo: false }),
+              feeStructures: state.feeStructures.map((f) => ({ name: f.name, dueDate: f.dueDate })),
+              topDebtors,
+            },
+            resultsSummary: { topStudents },
+            attendanceToday: { date: today, ...attCounts, absentOrExcusedSample: absentNames },
+            recentStaff: state.staff.slice(0, 10).map((s) => ({ name: s.fullName, role: s.jobTitle })),
+            classTimetableSample: state.timetable.slice(0, 30).map((t) => ({ day: t.day, period: t.period, subject: t.subjectName, classId: t.classId })),
+          };
+        };
+
+        const runAskAi = async (customPrompt?: string) => {
+          const question = (customPrompt ?? searchQuery).trim();
+          if (!question || aiQueryBusy) return;
+          setSearchMode('ai');
+          const userMsg: AiChatMessage = {
+            id: `sys-u-${Date.now()}`,
+            role: 'user',
+            text: question,
+            createdAt: new Date().toISOString(),
+            scope: 'system',
+          };
+          const updatedWithUser = [...aiHistory, userMsg];
+          mutateState((prev) => ({ ...prev, aiAssistantHistory: updatedWithUser }));
+          setSearchQuery('');
+          setAiQueryBusy(true);
+          try {
+            const resp = await apiFetch('/api/assistant/ask', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                question,
+                workspaceSnapshot: buildSnapshot(),
+                history: updatedWithUser.slice(-8).map((m) => ({ role: m.role, text: m.text })),
+              }),
+            });
+            const json = await resp.json().catch(() => ({}));
+            const replyText = resp.ok
+              ? String(json.reply || 'Done.')
+              : String(json.error || 'AI assistant is currently unavailable.');
+            mutateState((prev) => ({
+              ...prev,
+              aiAssistantHistory: [
+                ...updatedWithUser,
+                {
+                  id: `sys-a-${Date.now()}`,
+                  role: 'assistant',
+                  text: replyText,
+                  createdAt: json.createdAt || new Date().toISOString(),
+                  scope: 'system',
+                },
+              ],
+            }));
+          } catch {
+            mutateState((prev) => ({
+              ...prev,
+              aiAssistantHistory: [
+                ...updatedWithUser,
+                {
+                  id: `sys-a-${Date.now()}`,
+                  role: 'assistant',
+                  text: 'Could not reach the AI assistant right now.',
+                  createdAt: new Date().toISOString(),
+                  scope: 'system',
+                },
+              ],
+            }));
+          } finally {
+            setAiQueryBusy(false);
+          }
+        };
+
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-[#141517]/50 flex items-start justify-center pt-14 sm:pt-20 p-4"
+            onClick={() => setShowSearch(false)}
+          >
+            <div
+              className="bg-white rounded-[26px] max-w-xl w-full p-5 shadow-xl space-y-3"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (searchMode === 'ai' && searchQuery.trim()) {
+                    runAskAi();
+                  } else if (searchHits.length > 0 && searchMode === 'search') {
+                    searchHits[0].go();
+                    setShowSearch(false);
+                    setSearchQuery('');
+                  } else if (searchQuery.trim()) {
+                    runAskAi();
+                  }
+                }}
+                className="flex items-center gap-2 border-b border-[#eceef2] pb-3"
+              >
+                <Search className="w-4 h-4 text-[#8a909b] shrink-0" />
+                <input
+                  autoFocus
+                  type="text"
+                  placeholder={
+                    searchMode === 'ai'
+                      ? 'Ask AI anything about students, fees, results, attendance...'
+                      : 'Search students, codes, invoices — or ask AI...'
+                  }
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="flex-1 min-w-0 text-sm focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (searchQuery.trim()) {
+                      runAskAi();
+                    } else {
+                      setSearchMode((m) => (m === 'ai' ? 'search' : 'ai'));
+                    }
+                  }}
+                  title="Ask AI about your school database"
+                  className={`inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[11px] font-bold shrink-0 clasra-transition ${
+                    searchMode === 'ai' || searchQuery.trim().length > 10
+                      ? 'bg-[#0f1117] text-white'
+                      : 'bg-[var(--clasra-lavender)] text-[#312266] hover:brightness-95'
+                  }`}
+                >
+                  <Sparkles className="w-3 h-3" />
+                  Ask AI
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowSearch(false)}
+                  aria-label="Close search"
+                  className="p-1"
+                >
+                  <X className="w-4 h-4 text-[#8a909b]" />
+                </button>
+              </form>
+
+              {searchMode === 'search' ? (
+                <div className="divide-y divide-[#f2f4f7]">
+                  {searchHits.length === 0 ? (
+                    <div className="py-5 text-center space-y-2.5">
+                      <p className="text-xs text-[#8a909b]">
+                        Type a name, admission number, verification code, or invoice — or click <strong>Ask AI</strong> to query your whole school database.
+                      </p>
+                      <div className="flex flex-wrap justify-center gap-1.5">
+                        {[
+                          'Who owes the most fees?',
+                          'Summarize published results',
+                          'Who was absent today?',
+                        ].map((qp) => (
+                          <button
+                            key={qp}
+                            type="button"
+                            onClick={() => runAskAi(qp)}
+                            className="rounded-full bg-[#f4f3fa] hover:bg-[var(--clasra-lavender)] px-3 py-1 text-[11px] font-semibold text-[#312266]"
+                          >
+                            {qp}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    searchHits.map((h, i) => (
+                      <button
+                        key={i}
+                        type="button"
+                        onClick={() => {
+                          h.go();
+                          setShowSearch(false);
+                          setSearchQuery('');
+                        }}
+                        className="w-full py-2.5 text-left hover:bg-[#f7f9fc] px-2 rounded-xl"
+                      >
+                        <div className="text-sm font-semibold text-[#141517]">{h.label}</div>
+                        <div className="text-xs text-[#8a909b]">{h.sub}</div>
+                      </button>
+                    ))
+                  )}
+                </div>
               ) : (
-                searchHits.map((h, i) => (
-                  <button
-                    key={i}
-                    type="button"
-                    onClick={() => {
-                      h.go();
-                      setShowSearch(false);
-                      setSearchQuery('');
-                    }}
-                    className="w-full py-2.5 text-left hover:bg-[#f7f9fc] px-2 rounded-xl"
-                  >
-                    <div className="text-sm font-semibold text-[#141517]">{h.label}</div>
-                    <div className="text-xs text-[#8a909b]">{h.sub}</div>
-                  </button>
-                ))
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold text-[#312266] flex items-center gap-1">
+                      <Sparkles className="w-3 h-3" /> School Database Intelligence · Saved History
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSearchMode('search')}
+                      className="text-[11px] font-semibold text-[#5a606d] hover:text-[#0f1117]"
+                    >
+                      Back to quick search
+                    </button>
+                  </div>
+
+                  <div className="max-h-[300px] overflow-y-auto space-y-2 pr-1">
+                    {aiHistory.length === 0 && (
+                      <p className="text-xs text-[#666b75] py-4 text-center">
+                        Ask anything across students, results, fees, attendance, timetables, or messages.
+                      </p>
+                    )}
+                    {aiHistory.map((m) => (
+                      <div
+                        key={m.id}
+                        className={`rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed ${
+                          m.role === 'user'
+                            ? 'bg-[#0f1117] text-white ml-8'
+                            : 'bg-[#f4f3fa] text-[#141517] mr-6 whitespace-pre-wrap'
+                        }`}
+                      >
+                        <div>{m.text}</div>
+                        <div className={`text-[9px] mt-1 ${m.role === 'user' ? 'text-white/60' : 'text-[#666b75]'}`}>
+                          {new Date(m.createdAt).toLocaleString('en-NG', {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                            day: 'numeric',
+                            month: 'short',
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                    {aiQueryBusy && (
+                      <div className="rounded-2xl px-3.5 py-2 text-xs bg-[#f4f3fa] text-[#5a606d] mr-6">
+                        Checking school database...
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    <button
+                      type="button"
+                      disabled={aiQueryBusy || !searchQuery.trim()}
+                      onClick={() => runAskAi()}
+                      className="ml-auto inline-flex items-center gap-1.5 rounded-full bg-[#0f1117] text-white px-4 py-1.5 text-xs font-semibold disabled:opacity-40"
+                    >
+                      <Send className="w-3 h-3" /> Send prompt
+                    </button>
+                  </div>
+                </div>
               )}
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* 2FA Gate (required by default for Owner, Principal, Bursar — toggleable off in Settings) */}
       {requiresMfa && tab !== 'setup' && (

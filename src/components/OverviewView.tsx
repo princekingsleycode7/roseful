@@ -230,7 +230,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-stretch">
         {/* Vibrant Periwinkle Hero Card inspired by reference */}
         <section className="xl:col-span-6 flex flex-col">
-          <div className="bg-[var(--clasra-periwinkle)] rounded-[28px] p-6 sm:p-7 flex flex-col justify-between min-h-[236px] relative overflow-hidden">
+          <div className="clasra-kpi bg-[var(--clasra-periwinkle)] rounded-[28px] p-6 sm:p-7 flex flex-col justify-between min-h-[236px] relative overflow-hidden">
             {/* Soft sculptural ring geometry echoing the reference */}
             <svg
               aria-hidden="true"
@@ -437,7 +437,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         <button
           type="button"
           onClick={() => onNavigate('fees')}
-          className="rounded-[24px] bg-[var(--clasra-butter)] p-5 flex items-center justify-between gap-3 text-left hover:translate-y-[-1px] clasra-transition"
+          className="clasra-kpi rounded-[24px] bg-[var(--clasra-butter)] p-5 flex items-center justify-between gap-3 text-left hover:translate-y-[-1px] clasra-transition"
         >
           <div>
             <p className="text-xs font-semibold text-[#6b5311]">Outstanding balance</p>
@@ -456,7 +456,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         <button
           type="button"
           onClick={() => onNavigate('comms')}
-          className="rounded-[24px] bg-[var(--clasra-mint)] p-5 flex items-center justify-between gap-3 text-left hover:translate-y-[-1px] clasra-transition"
+          className="clasra-kpi rounded-[24px] bg-[var(--clasra-mint)] p-5 flex items-center justify-between gap-3 text-left hover:translate-y-[-1px] clasra-transition"
         >
           <div>
             <p className="text-xs font-semibold text-[#185a31]">Attendance &amp; alerts · {activeDayLabel}</p>
@@ -498,7 +498,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </div>
           </div>
 
-          <div className="rounded-[24px] border border-[var(--clasra-line)] bg-white divide-y divide-[#f2f1f8] overflow-hidden">
+          <div className="clasra-card rounded-[26px] divide-y divide-[#eceff6] overflow-hidden">
             {actionRows.length === 0 ? (
               <p className="py-10 px-4 text-center text-sm text-[#5a606d]">
                 Everything in this category is cleared for today.

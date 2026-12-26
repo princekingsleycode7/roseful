@@ -526,7 +526,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                     <div className="min-w-0">
                       <div className="text-sm font-bold text-[#141517] truncate">{info.name}</div>
                       <div className="text-[11px] font-mono-num text-[#566276] truncate mt-0.5">
-                        {info.envVar}
+                        {info.envVar || (info.connected ? 'Configured' : 'Pending setup')}
                       </div>
                       <div
                         className={`text-[11px] font-semibold mt-1 ${

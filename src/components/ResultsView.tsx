@@ -237,7 +237,7 @@ export const ResultsView: React.FC<ResultsViewProps> = ({
   return (
     <div className="space-y-6">
       {/* Approval Pipeline */}
-      <section className="rounded-[24px] border border-[#eceef2] p-6 space-y-4">
+      <section className="clasra-card rounded-[26px] p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="font-display text-lg font-bold text-[#141517]">Approval Workflow</h2>
@@ -336,7 +336,7 @@ export const ResultsView: React.FC<ResultsViewProps> = ({
       </section>
 
       {/* Published Report Cards — minimal by default, expandable on click */}
-      <section className="rounded-[24px] border border-[#eceef2] p-5 sm:p-6 space-y-4">
+      <section className="clasra-card rounded-[26px] p-5 sm:p-6 space-y-4">
         <div className="flex items-center justify-between gap-2">
           <h2 className="font-display text-lg font-bold text-[#141517]">Published Report Cards</h2>
           <span className="text-xs text-[#8a909b]">Tap a card for details</span>
@@ -485,7 +485,7 @@ export const ResultsView: React.FC<ResultsViewProps> = ({
       </section>
 
       {/* QR Verification Checker */}
-      <section className="rounded-[24px] bg-[var(--clasra-sky)] p-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+      <section className="clasra-kpi rounded-[26px] bg-[var(--clasra-sky)] p-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
         <div className="space-y-1">
           <h3 className="font-display text-base font-bold text-[#141517] flex items-center gap-2">
             <ShieldCheck className="w-5 h-5" /> Verify Report Card Authenticity

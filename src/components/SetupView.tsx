@@ -5,7 +5,7 @@ import { validateAssessmentScheme } from '../domain/assessment';
 import { AppRole, LevelBand, SchoolConfig, WorkspaceState } from '../domain/types';
 
 export interface ProviderStatusMap {
-  [key: string]: { name: string; connected: boolean; envVar: string };
+  [key: string]: { name: string; connected: boolean; envVar?: string };
 }
 
 interface SetupViewProps {
@@ -90,9 +90,9 @@ export const SetupView: React.FC<SetupViewProps> = ({
   };
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       {!canEditSettings && (
-        <div className="rounded-2xl bg-[var(--clasra-butter)] px-5 py-3.5 text-sm text-[#6b5614] flex items-center gap-2.5">
+        <div className="clasra-kpi rounded-2xl bg-[var(--clasra-butter)] px-5 py-3.5 text-sm text-[#6b5614] flex items-center gap-2.5">
           <Lock className="w-4 h-4 shrink-0" />
           School branding, 2FA policy, and grading scales are restricted to Owner or Principal roles.
         </div>
@@ -100,11 +100,14 @@ export const SetupView: React.FC<SetupViewProps> = ({
 
       {/* White-Label Branding & Security Policy */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <form onSubmit={handleSaveBrand} className="lg:col-span-7 rounded-[24px] border border-[#eceef2] p-6 space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="font-display text-lg font-bold text-[#141517]">White-Label School Identity</h2>
+        <form onSubmit={handleSaveBrand} className="lg:col-span-7 clasra-card rounded-[26px] p-6 space-y-5">
+          <div className="flex items-center justify-between pb-3 border-b border-[#eceff6]">
+            <div>
+              <h2 className="font-display text-lg font-bold text-[#141517]">White-Label School Identity</h2>
+              <p className="text-xs text-[#5a606d] mt-0.5">Shown on report cards, receipts, and your verification portal.</p>
+            </div>
             {savedNotice && (
-              <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#1c8549]">
+              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--clasra-mint)] px-3 py-1 text-xs font-semibold text-[#1c6b3a]">
                 <Check className="w-3.5 h-3.5" /> {savedNotice}
               </span>
             )}
@@ -180,7 +183,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
         </form>
 
         {/* Security & 2FA Policy */}
-        <div className="lg:col-span-5 rounded-[24px] bg-[var(--clasra-sky)] p-6 space-y-5">
+        <div className="lg:col-span-5 clasra-kpi rounded-[26px] bg-[var(--clasra-sky)] p-6 space-y-5">
           <div className="flex items-start justify-between gap-3">
             <div>
               <h2 className="font-display text-lg font-bold text-[#141517]">Security &amp; 2FA Policy</h2>
@@ -246,10 +249,10 @@ export const SetupView: React.FC<SetupViewProps> = ({
       </div>
 
       {/* School-facing System Status (no vendor names or env keys exposed) */}
-      <section className="rounded-[24px] border border-[var(--clasra-line)] p-6">
+      <section className="clasra-kpi rounded-[26px] bg-[#eaf9f0] border-[#bfe8cf] p-5 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3.5">
-            <div className="w-12 h-12 rounded-full bg-[var(--clasra-mint)] text-[#185a31] flex items-center justify-center shrink-0">
+            <div className="w-12 h-12 rounded-full bg-white text-[#185a31] shadow-xs flex items-center justify-center shrink-0">
               <Check className="w-6 h-6" />
             </div>
             <div>
@@ -269,18 +272,25 @@ export const SetupView: React.FC<SetupViewProps> = ({
 
       {/* Classes, Subjects & Assessment Weights */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <section className="rounded-[24px] border border-[#eceef2] p-6 space-y-4">
-          <h2 className="font-display text-lg font-bold text-[#141517]">Classes &amp; Arms</h2>
-          <div className="divide-y divide-[#f0f2f5]">
+        <section className="clasra-card rounded-[26px] p-6 space-y-4">
+          <div className="pb-3 border-b border-[#eceff6] flex items-center justify-between gap-2">
+            <div>
+              <h2 className="font-display text-lg font-bold text-[#141517]">Classes &amp; Arms</h2>
+              <p className="text-xs text-[#5a606d] mt-0.5">{state.classes.length} active classes configured</p>
+            </div>
+          </div>
+          <div className="clasra-panel-soft rounded-2xl px-4 py-1 divide-y divide-[#e4e7f1]">
             {state.classes.map((c) => (
-              <div key={c.id} className="py-2.5 flex items-center justify-between text-sm">
+              <div key={c.id} className="py-2.5 flex items-center justify-between gap-2 text-sm">
                 <div>
                   <span className="font-semibold text-[#141517]">{c.name}</span>
-                  <span className="text-xs text-[#8a909b] ml-2">
+                  <span className="text-xs text-[#6a7180] ml-2">
                     {c.levelBand === LevelBand.JUNIOR ? 'Junior Secondary' : 'Senior Secondary'}
                   </span>
                 </div>
-                <span className="text-xs text-[#566276]">{c.arms.join(' · ')}</span>
+                <span className="text-xs font-medium text-[#3b4250] bg-white border border-[#dfe3ee] rounded-full px-2.5 py-0.5">
+                  {c.arms.join(' · ')}
+                </span>
               </div>
             ))}
           </div>
@@ -327,16 +337,23 @@ export const SetupView: React.FC<SetupViewProps> = ({
           )}
         </section>
 
-        <section className="rounded-[24px] border border-[#eceef2] p-6 space-y-4">
-          <h2 className="font-display text-lg font-bold text-[#141517]">Subjects &amp; Tracks</h2>
-          <div className="divide-y divide-[#f0f2f5] max-h-[240px] overflow-y-auto">
+        <section className="clasra-card rounded-[26px] p-6 space-y-4">
+          <div className="pb-3 border-b border-[#eceff6] flex items-center justify-between gap-2">
+            <div>
+              <h2 className="font-display text-lg font-bold text-[#141517]">Subjects &amp; Tracks</h2>
+              <p className="text-xs text-[#5a606d] mt-0.5">{state.subjects.length} subjects available</p>
+            </div>
+          </div>
+          <div className="clasra-panel-soft rounded-2xl px-4 py-1 divide-y divide-[#e4e7f1] max-h-[260px] overflow-y-auto">
             {state.subjects.map((sub) => (
-              <div key={sub.id} className="py-2 flex items-center justify-between text-sm">
+              <div key={sub.id} className="py-2 flex items-center justify-between gap-2 text-sm">
                 <div>
-                  <span className="font-mono-num text-xs font-semibold text-[#666b75] mr-2">{sub.code}</span>
+                  <span className="font-mono-num text-xs font-semibold text-[#5a606d] mr-2">{sub.code}</span>
                   <span className="font-medium text-[#141517]">{sub.name}</span>
                 </div>
-                <span className="text-xs text-[#666b75] capitalize">{sub.track}</span>
+                <span className="text-[11px] font-medium text-[#3b4250] bg-white border border-[#dfe3ee] rounded-full px-2.5 py-0.5 capitalize">
+                  {sub.track}
+                </span>
               </div>
             ))}
           </div>
@@ -385,51 +402,65 @@ export const SetupView: React.FC<SetupViewProps> = ({
 
       {/* Assessment Weights & Grading Scales */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <section className="lg:col-span-4 rounded-[24px] border border-[#eceef2] p-6 space-y-4">
-          <h2 className="font-display text-lg font-bold text-[#141517]">Assessment Weights</h2>
-          <p className="text-xs text-[#666b75]">Must sum strictly to 100 marks.</p>
-          {state.assessmentSchemes[0]?.components.map((comp) => (
-            <label key={comp.key} className="flex items-center justify-between text-sm">
-              <span className="font-medium text-[#141517]">{comp.label}</span>
-              <input
-                type="number"
-                value={schemeDraft[comp.key] ?? comp.maxScore}
-                disabled={!canEditSettings}
-                onChange={(e) => setSchemeDraft((prev) => ({ ...prev, [comp.key]: Number(e.target.value) }))}
-                className="w-24 rounded-xl border border-[#dfe3ea] px-3 py-1.5 text-right font-mono-num"
-              />
-            </label>
-          ))}
+        <section className="lg:col-span-4 clasra-card rounded-[26px] p-6 space-y-4">
+          <div className="pb-3 border-b border-[#eceff6]">
+            <h2 className="font-display text-lg font-bold text-[#141517]">Assessment Weights</h2>
+            <p className="text-xs text-[#5a606d] mt-0.5">Must sum strictly to 100 marks.</p>
+          </div>
+          <div className="clasra-panel-soft rounded-2xl p-3.5 space-y-2.5">
+            {state.assessmentSchemes[0]?.components.map((comp) => (
+              <label key={comp.key} className="flex items-center justify-between gap-2 text-sm">
+                <span className="font-medium text-[#141517]">{comp.label}</span>
+                <input
+                  type="number"
+                  value={schemeDraft[comp.key] ?? comp.maxScore}
+                  disabled={!canEditSettings}
+                  onChange={(e) => setSchemeDraft((prev) => ({ ...prev, [comp.key]: Number(e.target.value) }))}
+                  className="w-24 rounded-xl border border-[#cfd4e3] bg-white px-3 py-1.5 text-right font-mono-num font-semibold"
+                />
+              </label>
+            ))}
+          </div>
           {schemeError && <p className="text-xs text-[#c94a38]">{schemeError}</p>}
           {canEditSettings && (
             <button
               type="button"
               onClick={handleSaveScheme}
-              className="rounded-full bg-[#141517] text-white px-4 py-2 text-xs font-semibold"
+              className="w-full rounded-full bg-[#141517] text-white px-4 py-2.5 text-xs font-semibold hover:opacity-90"
             >
               Validate &amp; save weights
             </button>
           )}
         </section>
 
-        <section className="lg:col-span-8 rounded-[24px] border border-[#eceef2] p-6 space-y-4">
-          <h2 className="font-display text-lg font-bold text-[#141517]">Grading Scales (Half-Up Rounding)</h2>
+        <section className="lg:col-span-8 clasra-card rounded-[26px] p-6 space-y-4">
+          <div className="pb-3 border-b border-[#eceff6]">
+            <h2 className="font-display text-lg font-bold text-[#141517]">Grading Scales (Half-Up Rounding)</h2>
+            <p className="text-xs text-[#5a606d] mt-0.5">Each band maps score ranges to report card letter grades.</p>
+          </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            {state.gradingScales.map((scale) => {
+            {state.gradingScales.map((scale, idx) => {
               const check = validateGradingBands(scale.bands);
+              const bandHeader =
+                idx % 2 === 0
+                  ? 'bg-[#e9f2ff] border-b-[#cfe1fc]'
+                  : 'bg-[#efeaff] border-b-[#ddd1fb]';
               return (
-                <div key={scale.id} className="rounded-2xl bg-[#f8f9fb] p-4">
-                  <div className="flex items-center justify-between mb-2">
+                <div key={scale.id} className="clasra-subcard rounded-[20px] overflow-hidden">
+                  <div className={`px-4 py-3 border-b flex items-center justify-between gap-2 ${bandHeader}`}>
                     <div className="text-sm font-bold text-[#141517]">{scale.name}</div>
-                    <span className="text-[11px] font-semibold text-[#1c8549]">
+                    <span className="rounded-full bg-white/85 px-2.5 py-0.5 text-[11px] font-semibold text-[#1c6b3a]">
                       {check.valid ? 'Valid 0–100' : 'Invalid'}
                     </span>
                   </div>
-                  <div className="grid grid-cols-3 gap-x-2 gap-y-1 text-xs">
+                  <div className="p-4 grid grid-cols-3 gap-2 text-xs">
                     {scale.bands.map((b) => (
-                      <div key={b.grade} className="flex items-center justify-between py-0.5 font-mono-num">
+                      <div
+                        key={b.grade}
+                        className="clasra-panel-soft rounded-xl px-2.5 py-1.5 flex items-center justify-between font-mono-num"
+                      >
                         <span className="font-bold text-[#141517]">{b.grade}</span>
-                        <span className="text-[#666b75]">{b.min}–{b.max}</span>
+                        <span className="text-[#5a606d]">{b.min}–{b.max}</span>
                       </div>
                     ))}
                   </div>
@@ -441,32 +472,34 @@ export const SetupView: React.FC<SetupViewProps> = ({
       </div>
 
       {/* Append-Only Audit Log */}
-      <section className="rounded-[24px] border border-[#eceef2] p-6">
-        <div className="flex items-center justify-between mb-3">
+      <section className="clasra-card rounded-[26px] p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#eceff6]">
           <h2 className="font-display text-lg font-bold text-[#141517]">Append-Only Audit Log</h2>
-          <span className="text-xs text-[#666b75] tabular-nums">{state.auditLog.length} immutable entries</span>
+          <span className="rounded-full bg-[#f1f3f9] px-3 py-1 text-xs font-semibold text-[#4b515c] tabular-nums">
+            {state.auditLog.length} immutable entries
+          </span>
         </div>
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto rounded-2xl border border-[#e4e7f1]">
           <table className="w-full text-left text-sm">
             <thead>
-              <tr className="text-xs text-[#8a909b] border-b border-[#f0f2f5]">
-                <th className="py-2 pr-3 font-medium">Action</th>
-                <th className="py-2 pr-3 font-medium">Actor</th>
-                <th className="py-2 pr-3 font-medium">Summary</th>
-                <th className="py-2 font-medium text-right">Time</th>
+              <tr className="text-xs text-[#5a606d] bg-[#f6f7fc] border-b border-[#e4e7f1]">
+                <th className="py-2.5 pl-4 pr-3 font-semibold">Action</th>
+                <th className="py-2.5 pr-3 font-semibold">Actor</th>
+                <th className="py-2.5 pr-3 font-semibold">Summary</th>
+                <th className="py-2.5 pr-4 font-semibold text-right">Time</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#f5f6f8]">
+            <tbody className="divide-y divide-[#eceff6] bg-white">
               {state.auditLog.slice(0, 12).map((entry) => (
-                <tr key={entry.id}>
-                  <td className="py-2.5 pr-3 font-mono-num text-xs font-semibold text-[#141517] whitespace-nowrap">
+                <tr key={entry.id} className="hover:bg-[#fafbfe]">
+                  <td className="py-2.5 pl-4 pr-3 font-mono-num text-xs font-semibold text-[#141517] whitespace-nowrap">
                     {entry.action}
                   </td>
                   <td className="py-2.5 pr-3 text-xs text-[#4b515c] whitespace-nowrap">
                     {entry.actorName} · {entry.actorRole}
                   </td>
                   <td className="py-2.5 pr-3 text-xs text-[#141517]">{entry.summary}</td>
-                  <td className="py-2.5 text-right text-xs text-[#8a909b] font-mono-num whitespace-nowrap">
+                  <td className="py-2.5 pr-4 text-right text-xs text-[#6a7180] font-mono-num whitespace-nowrap">
                     {new Date(entry.createdAt).toLocaleDateString('en-NG')}
                   </td>
                 </tr>

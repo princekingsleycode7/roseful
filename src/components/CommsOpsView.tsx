@@ -1,19 +1,27 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CalendarDays,
   CheckCircle2,
+  Clock3,
+  Download,
   GripVertical,
   Mail,
   Megaphone,
   MessageSquare,
+  Mic,
+  MicOff,
   Send,
   Sparkles,
   Trash2,
+  UserX,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { buildDedupeKey, isDaytimeInLagos, renderTemplate, shouldSendFeeReminder } from '../domain/comms';
 import { formatNaira } from '../domain/money';
 import {
+  AiChatMessage,
   AttendanceRecord,
   ExamTimetableSlot,
   NotificationChannel,
@@ -33,20 +41,30 @@ interface CommsOpsViewProps {
   onMarkAttendance: (studentId: string, status: AttendanceRecord['status']) => void;
   onUpdateTimetable: (slots: TimetableSlot[]) => void;
   onUpdateExamTimetable: (slots: ExamTimetableSlot[]) => void;
+  onSaveTimetableChat: (historyKey: string, messages: AiChatMessage[]) => void;
 }
 
 type TimetableKind = 'class' | 'exam';
 type ClassDay = TimetableSlot['day'];
 type ExamSession = ExamTimetableSlot['session'];
+type AttendanceGroup = 'present' | 'late' | 'absent_excused';
 
-const CLASS_DAYS: ClassDay[] = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
-const CLASS_PERIODS: Array<{ period: number; timeRange: string }> = [
-  { period: 1, timeRange: '08:00-08:45' },
-  { period: 2, timeRange: '08:45-09:30' },
-  { period: 3, timeRange: '10:00-10:45' },
-  { period: 4, timeRange: '10:45-11:30' },
-  { period: 5, timeRange: '11:30-12:15' },
-  { period: 6, timeRange: '12:45-13:30' },
+const CLASS_DAYS: Array<{ key: ClassDay; label: string }> = [
+  { key: 'Mon', label: 'Monday' },
+  { key: 'Tue', label: 'Tuesday' },
+  { key: 'Wed', label: 'Wednesday' },
+  { key: 'Thu', label: 'Thursday' },
+  { key: 'Fri', label: 'Friday' },
+];
+
+// Each period is strictly 45 minutes (with 30-min short break 10:15–10:45)
+const CLASS_PERIODS: Array<{ period: number; label: string; timeRange: string }> = [
+  { period: 1, label: 'P1', timeRange: '08:00-08:45' },
+  { period: 2, label: 'P2', timeRange: '08:45-09:30' },
+  { period: 3, label: 'P3', timeRange: '09:30-10:15' },
+  { period: 4, label: 'P4', timeRange: '10:45-11:30' },
+  { period: 5, label: 'P5', timeRange: '11:30-12:15' },
+  { period: 6, label: 'P6', timeRange: '12:15-13:00' },
 ];
 
 const EXAM_DAYS = ['Day 1', 'Day 2', 'Day 3', 'Day 4', 'Day 5'];
@@ -61,11 +79,6 @@ const CHANNEL_LABELS: Record<NotificationChannel, string> = {
   [NotificationChannel.SMS]: 'SMS',
   [NotificationChannel.EMAIL]: 'Email',
 };
-
-interface ChatMsg {
-  role: 'assistant' | 'user';
-  text: string;
-}
 
 const ANNOUNCEMENT_PRESETS = [
   {
@@ -113,6 +126,20 @@ function slotColorClass(name: string): string {
   return palette[Math.abs(hash) % palette.length];
 }
 
+function formatChatTimestamp(iso: string): string {
+  try {
+    const d = new Date(iso);
+    return d.toLocaleString('en-NG', {
+      hour: '2-digit',
+      minute: '2-digit',
+      day: 'numeric',
+      month: 'short',
+    });
+  } catch {
+    return '';
+  }
+}
+
 export const CommsOpsView: React.FC<CommsOpsViewProps> = ({
   state,
   mode,
@@ -122,6 +149,7 @@ export const CommsOpsView: React.FC<CommsOpsViewProps> = ({
   onMarkAttendance,
   onUpdateTimetable,
   onUpdateExamTimetable,
+  onSaveTimetableChat,
 }) => {
   const [notice, setNotice] = useState('');
   const [selectedChannel, setSelectedChannel] = useState<NotificationChannel>(NotificationChannel.WHATSAPP);
@@ -137,18 +165,64 @@ export const CommsOpsView: React.FC<CommsOpsViewProps> = ({
 
   const [timetableKind, setTimetableKind] = useState<TimetableKind>('class');
   const [selectedSubject, setSelectedSubject] = useState<string | null>(null);
-  const [dragPayload, setDragPayload] = useState<{
-    subjectName: string;
-    fromKey?: string;
-  } | null>(null);
+  const [dragPayload, setDragPayload] = useState<{ subjectName: string; fromKey?: string } | null>(null);
+  const [exportingPdf, setExportingPdf] = useState(false);
+
+  // Categorized attendance state
+  const [attendanceClassFilter, setAttendanceClassFilter] = useState<string>('all');
+  const [openAttendanceGroup, setOpenAttendanceGroup] = useState<AttendanceGroup | null>(null);
+
+  // AI Timetable Chat + Voice Mode state
   const [chatInput, setChatInput] = useState('');
   const [aiBusy, setAiBusy] = useState(false);
-  const [chatHistory, setChatHistory] = useState<ChatMsg[]>([
-    {
+  const [voiceMode, setVoiceMode] = useState(false);
+  const [isListening, setIsListening] = useState(false);
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [speechSupported, setSpeechSupported] = useState(true);
+  const [voiceStatus, setVoiceStatus] = useState('');
+  const [interimTranscript, setInterimTranscript] = useState('');
+  const recognitionRef = useRef<any>(null);
+  const voiceModeRef = useRef(false);
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    voiceModeRef.current = voiceMode;
+  }, [voiceMode]);
+
+  const chatHistoryKey = `${activeClassId || 'default'}:${timetableKind}`;
+  const defaultWelcome: AiChatMessage = useMemo(
+    () => ({
+      id: `welcome-${chatHistoryKey}`,
       role: 'assistant',
-      text: 'Tell me how you want this class or exam timetable arranged—for example, "Put Mathematics in the mornings and spread heavy sciences across different days." You can also drag and drop subjects directly onto any slot.',
-    },
-  ]);
+      text: `Ready to plan the ${timetableKind === 'class' ? 'weekly class' : 'exam'} timetable for ${activeClass?.name || 'this class'}. Type or tap the mic to talk with me—every change and conversation is saved with timestamps.`,
+      createdAt: new Date().toISOString(),
+      scope: timetableKind,
+    }),
+    [chatHistoryKey, timetableKind, activeClass?.name]
+  );
+
+  const persistedHistory = state.timetableChatHistory?.[chatHistoryKey];
+  const chatHistory: AiChatMessage[] =
+    persistedHistory && persistedHistory.length > 0 ? persistedHistory : [defaultWelcome];
+
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [chatHistory.length, aiBusy]);
+
+  useEffect(() => {
+    const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SpeechRec) setSpeechSupported(false);
+    return () => {
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // ignore
+      }
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
 
   // Announcement Composer state (comms mode)
   const [presetId, setPresetId] = useState('holiday');
@@ -163,7 +237,6 @@ export const CommsOpsView: React.FC<CommsOpsViewProps> = ({
   );
   const [announcementFeedback, setAnnouncementFeedback] = useState('');
 
-  // Subjects collected for the selected class
   const classSubjects = useMemo(() => {
     if (!activeClass) return state.subjects;
     const matched = state.subjects.filter(
@@ -172,7 +245,6 @@ export const CommsOpsView: React.FC<CommsOpsViewProps> = ({
     return matched.length > 0 ? matched : state.subjects;
   }, [activeClass, state.subjects]);
 
-  // Active class timetable slots & exam slots
   const classSlots = useMemo(
     () => state.timetable.filter((s) => !s.classId || s.classId === activeClassId),
     [state.timetable, activeClassId]
@@ -196,7 +268,7 @@ export const CommsOpsView: React.FC<CommsOpsViewProps> = ({
   const placeClassSlot = (day: ClassDay, period: number, subjectName: string, fromKey?: string) => {
     if (!activeClassId || !subjectName) return;
     const periodInfo = CLASS_PERIODS.find((p) => p.period === period)!;
-    let next = [...classSlots];
+    const next = [...classSlots];
     const targetIdx = next.findIndex((s) => s.day === day && s.period === period);
     const existingTargetSubject = targetIdx >= 0 ? next[targetIdx].subjectName : undefined;
 
@@ -207,7 +279,6 @@ export const CommsOpsView: React.FC<CommsOpsViewProps> = ({
       const fromIdx = next.findIndex((s) => s.day === fromDay && s.period === fromPeriod);
       if (fromIdx >= 0) {
         if (existingTargetSubject) {
-          // Swap
           next[fromIdx] = { ...next[fromIdx], subjectName: existingTargetSubject };
         } else {
           next.splice(fromIdx, 1);
@@ -240,7 +311,7 @@ export const CommsOpsView: React.FC<CommsOpsViewProps> = ({
   const placeExamSlot = (dayLabel: string, session: ExamSession, subjectName: string, fromKey?: string) => {
     if (!activeClassId || !subjectName) return;
     const sessionInfo = EXAM_SESSIONS.find((s) => s.session === session)!;
-    let next = [...examSlots];
+    const next = [...examSlots];
     const targetIdx = next.findIndex((s) => s.dayLabel === dayLabel && s.session === session);
     const existingTargetSubject = targetIdx >= 0 ? next[targetIdx].subjectName : undefined;
 
@@ -279,23 +350,140 @@ export const CommsOpsView: React.FC<CommsOpsViewProps> = ({
     saveExamSlotsForActive(examSlots.filter((s) => !(s.dayLabel === dayLabel && s.session === session)));
   };
 
-  const handleAskAi = async (customInstruction?: string) => {
+  const speakReply = (text: string) => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.rate = 1.02;
+    utter.onstart = () => setIsSpeaking(true);
+    utter.onend = () => {
+      setIsSpeaking(false);
+      // In continuous Voice Mode, automatically resume listening after speaking
+      if (voiceModeRef.current) {
+        startListeningOnce();
+      }
+    };
+    utter.onerror = () => setIsSpeaking(false);
+    window.speechSynthesis.speak(utter);
+  };
+
+  const stopSpeaking = () => {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    setIsSpeaking(false);
+  };
+
+  const startListeningOnce = () => {
+    const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SpeechRec) {
+      setSpeechSupported(false);
+      setVoiceStatus('Voice recognition is not supported in this browser. Try Chrome, Edge, or Safari.');
+      return;
+    }
+    stopSpeaking();
+    try {
+      const rec = new SpeechRec();
+      rec.lang = 'en-NG';
+      rec.interimResults = true;
+      rec.continuous = false;
+      recognitionRef.current = rec;
+      let finalTranscript = '';
+
+      rec.onstart = () => {
+        setIsListening(true);
+        setVoiceStatus('Listening...');
+        setInterimTranscript('');
+      };
+      rec.onresult = (event: any) => {
+        let interim = '';
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const t = event.results[i][0].transcript;
+          if (event.results[i].isFinal) finalTranscript += `${t} `;
+          else interim += t;
+        }
+        setInterimTranscript(interim || finalTranscript);
+      };
+      rec.onerror = (event: any) => {
+        setIsListening(false);
+        setInterimTranscript('');
+        if (event?.error === 'not-allowed') {
+          setVoiceStatus('Microphone permission blocked. Allow mic access in your browser.');
+          setVoiceMode(false);
+        } else if (event?.error !== 'aborted') {
+          setVoiceStatus('Did not catch that. Tap the mic to speak again.');
+        }
+      };
+      rec.onend = () => {
+        setIsListening(false);
+        setInterimTranscript('');
+        const spoken = finalTranscript.trim();
+        if (spoken) {
+          setVoiceStatus('');
+          handleAskAi(spoken, true);
+        }
+      };
+      rec.start();
+    } catch {
+      setIsListening(false);
+      setVoiceStatus('Could not start microphone.');
+    }
+  };
+
+  const toggleVoiceConversation = () => {
+    if (voiceMode) {
+      setVoiceMode(false);
+      voiceModeRef.current = false;
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // ignore
+      }
+      stopSpeaking();
+      setIsListening(false);
+      setVoiceStatus('');
+    } else {
+      setVoiceMode(true);
+      voiceModeRef.current = true;
+      startListeningOnce();
+    }
+  };
+
+  const handleAskAi = async (customInstruction?: string, viaVoice = false) => {
     const prompt = (customInstruction ?? chatInput).trim();
     if (!prompt || !activeClassId) return;
+
+    const userMsg: AiChatMessage = {
+      id: `msg-u-${Date.now()}`,
+      role: 'user',
+      text: prompt,
+      createdAt: new Date().toISOString(),
+      viaVoice,
+      scope: timetableKind,
+    };
+
+    const baseHistory = persistedHistory && persistedHistory.length > 0 ? persistedHistory : [defaultWelcome];
+    const withUser = [...baseHistory, userMsg];
+    onSaveTimetableChat(chatHistoryKey, withUser);
+    setChatInput('');
+
     if (classSubjects.length === 0) {
-      setChatHistory((prev) => [
-        ...prev,
-        { role: 'user', text: prompt },
-        { role: 'assistant', text: 'Please add subjects for this class in School Setup first so I can schedule them.' },
+      const replyText = 'Please add subjects for this class in School Setup first so I can schedule them.';
+      onSaveTimetableChat(chatHistoryKey, [
+        ...withUser,
+        {
+          id: `msg-a-${Date.now()}`,
+          role: 'assistant',
+          text: replyText,
+          createdAt: new Date().toISOString(),
+          scope: timetableKind,
+        },
       ]);
-      setChatInput('');
+      if (viaVoice || voiceModeRef.current) speakReply(replyText);
       return;
     }
 
-    setChatHistory((prev) => [...prev, { role: 'user', text: prompt }]);
-    setChatInput('');
     setAiBusy(true);
-
     try {
       const resp = await apiFetch('/api/timetable/generate', {
         method: 'POST',
@@ -310,19 +498,24 @@ export const CommsOpsView: React.FC<CommsOpsViewProps> = ({
       });
       const json = await resp.json().catch(() => ({}));
       if (!resp.ok) {
-        setChatHistory((prev) => [
-          ...prev,
+        const errText = json.error || 'Could not generate the timetable right now. Drag and drop still works anytime.';
+        onSaveTimetableChat(chatHistoryKey, [
+          ...withUser,
           {
+            id: `msg-a-${Date.now()}`,
             role: 'assistant',
-            text: json.error || 'Could not generate the timetable right now. Drag and drop still works anytime.',
+            text: errText,
+            createdAt: new Date().toISOString(),
+            scope: timetableKind,
           },
         ]);
+        if (viaVoice || voiceModeRef.current) speakReply(errText);
         return;
       }
 
       if (timetableKind === 'class' && Array.isArray(json.slots)) {
         const mapped: TimetableSlot[] = json.slots
-          .filter((s: any) => CLASS_DAYS.includes(s.day) && Number(s.period) >= 1 && Number(s.period) <= 6 && s.subjectName)
+          .filter((s: any) => CLASS_DAYS.some((d) => d.key === s.day) && Number(s.period) >= 1 && Number(s.period) <= 6 && s.subjectName)
           .map((s: any) => {
             const periodNum = Number(s.period);
             const fallbackTime = CLASS_PERIODS.find((p) => p.period === periodNum)?.timeRange || '08:00-08:45';
@@ -331,7 +524,7 @@ export const CommsOpsView: React.FC<CommsOpsViewProps> = ({
               classId: activeClassId,
               day: s.day as ClassDay,
               period: periodNum,
-              timeRange: String(s.timeRange || fallbackTime),
+              timeRange: fallbackTime,
               subjectName: String(s.subjectName),
               teacherName: activeClass ? `${activeClass.name} Teacher` : 'Staff',
             };
@@ -355,17 +548,73 @@ export const CommsOpsView: React.FC<CommsOpsViewProps> = ({
         if (mapped.length > 0) saveExamSlotsForActive(mapped);
       }
 
-      setChatHistory((prev) => [
-        ...prev,
-        { role: 'assistant', text: json.reply || 'Timetable updated on the grid.' },
+      const replyText = json.reply || 'Timetable updated and saved.';
+      onSaveTimetableChat(chatHistoryKey, [
+        ...withUser,
+        {
+          id: `msg-a-${Date.now()}`,
+          role: 'assistant',
+          text: replyText,
+          createdAt: new Date().toISOString(),
+          scope: timetableKind,
+        },
       ]);
+      if (viaVoice || voiceModeRef.current) speakReply(replyText);
     } catch {
-      setChatHistory((prev) => [
-        ...prev,
-        { role: 'assistant', text: 'Network error contacting the timetable assistant. You can still drag and drop subjects.' },
+      const netErr = 'Network error contacting the timetable assistant. Drag and drop still works anytime.';
+      onSaveTimetableChat(chatHistoryKey, [
+        ...withUser,
+        {
+          id: `msg-a-${Date.now()}`,
+          role: 'assistant',
+          text: netErr,
+          createdAt: new Date().toISOString(),
+          scope: timetableKind,
+        },
       ]);
+      if (viaVoice || voiceModeRef.current) speakReply(netErr);
     } finally {
       setAiBusy(false);
+    }
+  };
+
+  const handleExportTimetablePdf = async () => {
+    setExportingPdf(true);
+    setNotice('');
+    try {
+      const termName = state.terms.find((t) => t.isCurrent)?.name || 'Current Term';
+      const sessionName = state.sessions.find((s) => s.isCurrent)?.name || '2026/2027';
+      const resp = await apiFetch('/api/pdf/timetable', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          school: state.school,
+          kind: timetableKind,
+          className: activeClass?.name || 'Class',
+          termName,
+          sessionName,
+          classSlots,
+          examSlots,
+        }),
+      });
+      if (!resp.ok) {
+        const json = await resp.json().catch(() => ({}));
+        setNotice(json.error || 'Could not export timetable PDF.');
+        return;
+      }
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      const slug = (activeClass?.name || 'class').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+      a.download = `${slug}-${timetableKind}-timetable.pdf`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setNotice(`Exported printable ${timetableKind} timetable PDF for ${activeClass?.name || 'class'}.`);
+    } catch {
+      setNotice('Could not reach the server to export the PDF.');
+    } finally {
+      setExportingPdf(false);
     }
   };
 
@@ -538,23 +787,42 @@ export const CommsOpsView: React.FC<CommsOpsViewProps> = ({
     }
   };
 
-  // --- OPS MODE: AI + Drag-and-Drop Class & Exam Timetable Studio + Attendance ---
+  // --- OPS MODE ---
   if (mode === 'ops') {
     const today = '2026-12-18';
-    const classStudents = activeClassId
-      ? state.students.filter((s) => s.classId === activeClassId)
-      : state.students;
-    const displayStudents = classStudents.length > 0 ? classStudents : state.students;
-    const presentCount = displayStudents.filter(
-      (st) => (state.attendance.find((a) => a.studentId === st.id && a.date === today)?.status || 'present') === 'present'
-    ).length;
+    const attStudents =
+      attendanceClassFilter === 'all'
+        ? state.students
+        : state.students.filter((s) => s.classId === attendanceClassFilter);
+
+    const statusOf = (studentId: string): AttendanceRecord['status'] =>
+      state.attendance.find((a) => a.studentId === studentId && a.date === today)?.status || 'present';
+
+    const presentStudents = attStudents.filter((s) => statusOf(s.id) === 'present');
+    const lateStudents = attStudents.filter((s) => statusOf(s.id) === 'late');
+    const absentExcusedStudents = attStudents.filter((s) => {
+      const st = statusOf(s.id);
+      return st === 'absent' || st === 'excused';
+    });
+
+    const pct = (count: number) =>
+      attStudents.length > 0 ? Math.round((count / attStudents.length) * 100) : 0;
+
+    const activeGroupList =
+      openAttendanceGroup === 'present'
+        ? presentStudents
+        : openAttendanceGroup === 'late'
+          ? lateStudents
+          : openAttendanceGroup === 'absent_excused'
+            ? absentExcusedStudents
+            : [];
 
     const quickPrompts =
       timetableKind === 'class'
         ? [
             'Fill a balanced weekly timetable with Maths in mornings',
             'Keep Friday Period 6 free for assembly',
-            'Avoid repeating the same subject twice in a row',
+            'Spread core subjects evenly across all days',
           ]
         : [
             'Spread core exams evenly across Day 1 to Day 5',
@@ -564,18 +832,25 @@ export const CommsOpsView: React.FC<CommsOpsViewProps> = ({
 
     return (
       <div className="space-y-6">
+        {notice && (
+          <div className="rounded-2xl bg-[var(--clasra-mint)] px-4 py-3 text-xs font-semibold text-[#1c6b3a] flex items-center justify-between gap-2">
+            <span>{notice}</span>
+            <button type="button" onClick={() => setNotice('')} aria-label="Dismiss">
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
         {/* Class & Exam Timetable Studio */}
-        <section className="rounded-[26px] border border-[var(--clasra-line)] bg-white p-5 sm:p-6 space-y-5">
+        <section className="clasra-card rounded-[26px] p-5 sm:p-6 space-y-5">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <div className="flex items-center gap-2">
                 <CalendarDays className="w-5 h-5 text-[#0f1117]" />
-                <h2 className="font-display text-lg font-bold text-[#0f1117]">
-                  Timetable Builder
-                </h2>
+                <h2 className="font-display text-lg font-bold text-[#0f1117]">Timetable Builder</h2>
               </div>
               <p className="text-xs text-[#5a606d] mt-0.5">
-                Pick a class to load its subjects, chat with the AI planner, or drag subjects onto the grid.
+                Days run down the left column and 45-minute periods run across the top. Talk, type, drag &amp; drop, and export PDF.
               </p>
             </div>
 
@@ -615,6 +890,16 @@ export const CommsOpsView: React.FC<CommsOpsViewProps> = ({
 
               <button
                 type="button"
+                disabled={exportingPdf}
+                onClick={handleExportTimetablePdf}
+                className="inline-flex items-center gap-1.5 rounded-full bg-[var(--clasra-marigold)] text-[#0f1117] px-3.5 py-2 text-xs font-bold hover:brightness-95 disabled:opacity-60"
+              >
+                <Download className="w-3.5 h-3.5" />
+                {exportingPdf ? 'Exporting...' : 'Export PDF'}
+              </button>
+
+              <button
+                type="button"
                 onClick={() =>
                   timetableKind === 'class'
                     ? saveClassSlotsForActive([])
@@ -627,7 +912,7 @@ export const CommsOpsView: React.FC<CommsOpsViewProps> = ({
             </div>
           </div>
 
-          {/* Collected Subjects Tray (Draggable + Tap-to-Select) */}
+          {/* Collected Subjects Tray */}
           <div className="rounded-[20px] bg-[#f8f7fc] p-4 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-xs font-bold text-[#0f1117]">
@@ -635,8 +920,8 @@ export const CommsOpsView: React.FC<CommsOpsViewProps> = ({
               </div>
               <div className="text-[11px] text-[#5a606d]">
                 {selectedSubject
-                  ? `Tap any slot below to place "${selectedSubject}"`
-                  : 'Drag a subject into a slot — or tap one on mobile'}
+                  ? `Tap any cell to place "${selectedSubject}"`
+                  : 'Drag onto any day/period — or tap on mobile'}
               </div>
             </div>
             {classSubjects.length === 0 ? (
@@ -676,30 +961,38 @@ export const CommsOpsView: React.FC<CommsOpsViewProps> = ({
           </div>
 
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-            {/* Timetable Grid */}
+            {/* Timetable Grid: Days as ROWS (left vertical), 45-min Periods / Sessions as COLUMNS (top horizontal) */}
             <div className="xl:col-span-8 overflow-x-auto rounded-[22px] border border-[var(--clasra-line)]">
               {timetableKind === 'class' ? (
-                <table className="w-full min-w-[640px] border-collapse text-left">
+                <table className="w-full min-w-[720px] border-collapse text-left">
                   <thead>
                     <tr className="bg-[#f8f7fc] text-[11px] font-bold text-[#5a606d]">
-                      <th className="p-2.5 border-b border-r border-[var(--clasra-line)] w-24">Period</th>
-                      {CLASS_DAYS.map((day) => (
-                        <th key={day} className="p-2.5 border-b border-r last:border-r-0 border-[var(--clasra-line)] text-center">
-                          {day}
+                      <th className="p-2.5 border-b border-r border-[var(--clasra-line)] w-28">Day</th>
+                      {CLASS_PERIODS.map((p) => (
+                        <th
+                          key={p.period}
+                          className="p-2.5 border-b border-r last:border-r-0 border-[var(--clasra-line)] text-center"
+                        >
+                          <div className="text-[#0f1117]">{p.label}</div>
+                          <div className="text-[10px] font-mono-num font-normal text-[#666b75]">
+                            {p.timeRange}
+                          </div>
                         </th>
                       ))}
                     </tr>
                   </thead>
                   <tbody>
-                    {CLASS_PERIODS.map((p) => (
-                      <tr key={p.period}>
-                        <td className="p-2.5 border-b border-r border-[var(--clasra-line)] bg-[#fcfbfe] align-top">
-                          <div className="text-xs font-bold text-[#0f1117]">P{p.period}</div>
-                          <div className="text-[10px] font-mono-num text-[#666b75]">{p.timeRange}</div>
+                    {CLASS_DAYS.map((dayObj) => (
+                      <tr key={dayObj.key}>
+                        <td className="p-2.5 border-b border-r border-[var(--clasra-line)] bg-[#fcfbfe] align-middle">
+                          <div className="text-xs font-bold text-[#0f1117]">{dayObj.label}</div>
+                          <div className="text-[10px] text-[#8a909b]">{dayObj.key}</div>
                         </td>
-                        {CLASS_DAYS.map((day) => {
-                          const slot = classSlots.find((s) => s.day === day && s.period === p.period);
-                          const cellKey = `${day}|${p.period}`;
+                        {CLASS_PERIODS.map((p) => {
+                          const slot = classSlots.find(
+                            (s) => s.day === dayObj.key && s.period === p.period
+                          );
+                          const cellKey = `${dayObj.key}|${p.period}`;
                           return (
                             <td
                               key={cellKey}
@@ -715,16 +1008,16 @@ export const CommsOpsView: React.FC<CommsOpsViewProps> = ({
                                   }
                                 }
                                 if (payload?.subjectName) {
-                                  placeClassSlot(day, p.period, payload.subjectName, payload.fromKey);
+                                  placeClassSlot(dayObj.key, p.period, payload.subjectName, payload.fromKey);
                                 }
                                 setDragPayload(null);
                               }}
                               onClick={() => {
                                 if (selectedSubject) {
-                                  placeClassSlot(day, p.period, selectedSubject);
+                                  placeClassSlot(dayObj.key, p.period, selectedSubject);
                                 }
                               }}
-                              className={`p-1.5 border-b border-r last:border-r-0 border-[var(--clasra-line)] align-top h-[64px] w-[112px] clasra-transition ${
+                              className={`p-1.5 border-b border-r last:border-r-0 border-[var(--clasra-line)] align-top h-[68px] w-[104px] clasra-transition ${
                                 selectedSubject ? 'cursor-pointer hover:bg-[#f2efff]' : 'hover:bg-[#faf9fd]'
                               }`}
                             >
@@ -738,17 +1031,17 @@ export const CommsOpsView: React.FC<CommsOpsViewProps> = ({
                                     e.dataTransfer.setData('text/plain', JSON.stringify(data));
                                   }}
                                   onDragEnd={() => setDragPayload(null)}
-                                  className={`group relative rounded-xl p-2 h-full min-h-[48px] flex flex-col justify-between cursor-grab active:cursor-grabbing ${slotColorClass(slot.subjectName)}`}
+                                  className={`relative rounded-xl p-2 h-full min-h-[52px] flex flex-col justify-between cursor-grab active:cursor-grabbing ${slotColorClass(slot.subjectName)}`}
                                 >
                                   <span className="text-[11px] font-bold leading-tight pr-4">
                                     {slot.subjectName}
                                   </span>
                                   <button
                                     type="button"
-                                    aria-label={`Remove ${slot.subjectName} from ${day} Period ${p.period}`}
+                                    aria-label={`Remove ${slot.subjectName} from ${dayObj.label} Period ${p.period}`}
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      removeClassSlot(day, p.period);
+                                      removeClassSlot(dayObj.key, p.period);
                                     }}
                                     className="absolute top-1 right-1 w-4 h-4 rounded-full bg-black/10 hover:bg-black/20 flex items-center justify-center"
                                   >
@@ -756,8 +1049,8 @@ export const CommsOpsView: React.FC<CommsOpsViewProps> = ({
                                   </button>
                                 </div>
                               ) : (
-                                <div className="h-full min-h-[48px] rounded-xl border border-dashed border-[#e2e0ee] flex items-center justify-center text-[10px] text-[#9b9fb0]">
-                                  {selectedSubject ? 'Tap to place' : 'Drop here'}
+                                <div className="h-full min-h-[52px] rounded-xl border border-dashed border-[#e2e0ee] flex items-center justify-center text-[10px] text-[#9b9fb0]">
+                                  {selectedSubject ? 'Tap' : 'Drop'}
                                 </div>
                               )}
                             </td>
@@ -768,26 +1061,33 @@ export const CommsOpsView: React.FC<CommsOpsViewProps> = ({
                   </tbody>
                 </table>
               ) : (
-                <table className="w-full min-w-[640px] border-collapse text-left">
+                <table className="w-full min-w-[540px] border-collapse text-left">
                   <thead>
                     <tr className="bg-[#f8f7fc] text-[11px] font-bold text-[#5a606d]">
-                      <th className="p-2.5 border-b border-r border-[var(--clasra-line)] w-28">Session</th>
-                      {EXAM_DAYS.map((day) => (
-                        <th key={day} className="p-2.5 border-b border-r last:border-r-0 border-[var(--clasra-line)] text-center">
-                          {day}
+                      <th className="p-2.5 border-b border-r border-[var(--clasra-line)] w-28">Exam Day</th>
+                      {EXAM_SESSIONS.map((ses) => (
+                        <th
+                          key={ses.session}
+                          className="p-2.5 border-b border-r last:border-r-0 border-[var(--clasra-line)] text-center"
+                        >
+                          <div className="text-[#0f1117]">{ses.session}</div>
+                          <div className="text-[10px] font-mono-num font-normal text-[#666b75]">
+                            {ses.timeRange}
+                          </div>
                         </th>
                       ))}
                     </tr>
                   </thead>
                   <tbody>
-                    {EXAM_SESSIONS.map((ses) => (
-                      <tr key={ses.session}>
-                        <td className="p-2.5 border-b border-r border-[var(--clasra-line)] bg-[#fcfbfe] align-top">
-                          <div className="text-xs font-bold text-[#0f1117]">{ses.session}</div>
-                          <div className="text-[10px] font-mono-num text-[#666b75]">{ses.timeRange}</div>
+                    {EXAM_DAYS.map((day) => (
+                      <tr key={day}>
+                        <td className="p-2.5 border-b border-r border-[var(--clasra-line)] bg-[#fcfbfe] align-middle">
+                          <div className="text-xs font-bold text-[#0f1117]">{day}</div>
                         </td>
-                        {EXAM_DAYS.map((day) => {
-                          const slot = examSlots.find((s) => s.dayLabel === day && s.session === ses.session);
+                        {EXAM_SESSIONS.map((ses) => {
+                          const slot = examSlots.find(
+                            (s) => s.dayLabel === day && s.session === ses.session
+                          );
                           const cellKey = `${day}|${ses.session}`;
                           return (
                             <td
@@ -813,7 +1113,7 @@ export const CommsOpsView: React.FC<CommsOpsViewProps> = ({
                                   placeExamSlot(day, ses.session, selectedSubject);
                                 }
                               }}
-                              className={`p-1.5 border-b border-r last:border-r-0 border-[var(--clasra-line)] align-top h-[82px] w-[112px] clasra-transition ${
+                              className={`p-1.5 border-b border-r last:border-r-0 border-[var(--clasra-line)] align-top h-[74px] clasra-transition ${
                                 selectedSubject ? 'cursor-pointer hover:bg-[#f2efff]' : 'hover:bg-[#faf9fd]'
                               }`}
                             >
@@ -827,7 +1127,7 @@ export const CommsOpsView: React.FC<CommsOpsViewProps> = ({
                                     e.dataTransfer.setData('text/plain', JSON.stringify(data));
                                   }}
                                   onDragEnd={() => setDragPayload(null)}
-                                  className={`relative rounded-xl p-2 h-full min-h-[64px] flex flex-col justify-between cursor-grab active:cursor-grabbing ${slotColorClass(slot.subjectName)}`}
+                                  className={`relative rounded-xl p-2 h-full min-h-[58px] flex flex-col justify-between cursor-grab active:cursor-grabbing ${slotColorClass(slot.subjectName)}`}
                                 >
                                   <span className="text-[11px] font-bold leading-tight pr-4">
                                     {slot.subjectName}
@@ -848,8 +1148,8 @@ export const CommsOpsView: React.FC<CommsOpsViewProps> = ({
                                   </button>
                                 </div>
                               ) : (
-                                <div className="h-full min-h-[64px] rounded-xl border border-dashed border-[#e2e0ee] flex items-center justify-center text-[10px] text-[#9b9fb0]">
-                                  {selectedSubject ? 'Tap to place' : 'Drop here'}
+                                <div className="h-full min-h-[58px] rounded-xl border border-dashed border-[#e2e0ee] flex items-center justify-center text-[10px] text-[#9b9fb0]">
+                                  {selectedSubject ? 'Tap' : 'Drop'}
                                 </div>
                               )}
                             </td>
@@ -860,35 +1160,118 @@ export const CommsOpsView: React.FC<CommsOpsViewProps> = ({
                   </tbody>
                 </table>
               )}
+              {timetableKind === 'class' && (
+                <div className="px-3 py-2 bg-[#faf9fd] border-t border-[var(--clasra-line)] text-[11px] text-[#5a606d]">
+                  Each period is <strong>45 minutes</strong> · Short break: <strong>10:15–10:45</strong>
+                </div>
+              )}
             </div>
 
-            {/* AI Timetable Assistant Chat Panel */}
+            {/* AI Timetable Planner with Voice Conversation + Saved Timestamped History */}
             <aside className="xl:col-span-4 rounded-[22px] bg-[#0f1117] text-white p-4 flex flex-col gap-3">
               <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <div className="w-8 h-8 rounded-full bg-[var(--clasra-periwinkle)] text-[#0f1117] flex items-center justify-center">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="w-8 h-8 rounded-full bg-[var(--clasra-periwinkle)] text-[#0f1117] flex items-center justify-center shrink-0">
                     <Sparkles className="w-4 h-4" />
                   </div>
-                  <div>
-                    <div className="text-sm font-bold leading-tight">AI Timetable Planner</div>
-                    <div className="text-[11px] text-white/65">
-                      Building {timetableKind === 'class' ? 'Class' : 'Exam'} · {activeClass?.name || 'Class'}
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold leading-tight truncate">AI Timetable Planner</div>
+                    <div className="text-[11px] text-white/65 truncate">
+                      {timetableKind === 'class' ? 'Class' : 'Exam'} · {activeClass?.name || 'Class'} · Saved
                     </div>
                   </div>
                 </div>
+
+                {/* Live Voice Conversation Button (AI Studio style) */}
+                <button
+                  type="button"
+                  onClick={toggleVoiceConversation}
+                  title={voiceMode ? 'End voice conversation' : 'Start live voice conversation'}
+                  aria-label={voiceMode ? 'End voice conversation' : 'Start live voice conversation'}
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-bold shrink-0 clasra-transition ${
+                    voiceMode
+                      ? 'bg-[#fba3e3] text-[#0f1117] animate-pulse'
+                      : 'bg-white/15 hover:bg-white/25 text-white'
+                  }`}
+                >
+                  {voiceMode ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+                  {voiceMode ? 'End Voice' : 'Voice'}
+                </button>
               </div>
 
-              <div className="space-y-2 max-h-[220px] overflow-y-auto pr-1">
-                {chatHistory.map((msg, i) => (
+              {/* Active Voice Status Banner */}
+              {(voiceMode || isListening || isSpeaking || voiceStatus) && (
+                <div className="rounded-2xl bg-white/10 px-3 py-2 flex items-center justify-between gap-2 text-[11px]">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
+                      className={`w-2 h-2 rounded-full shrink-0 ${
+                        isListening
+                          ? 'bg-[#72d699] animate-pulse'
+                          : isSpeaking
+                            ? 'bg-[var(--clasra-marigold)] animate-pulse'
+                            : 'bg-[var(--clasra-periwinkle)]'
+                      }`}
+                    />
+                    <span className="truncate text-white/90">
+                      {interimTranscript
+                        ? `"${interimTranscript}"`
+                        : isSpeaking
+                          ? 'Speaking reply...'
+                          : voiceStatus || (voiceMode ? 'Voice mode active' : '')}
+                    </span>
+                  </div>
+                  {isSpeaking && (
+                    <button
+                      type="button"
+                      onClick={stopSpeaking}
+                      aria-label="Mute reply"
+                      className="p-1 rounded-full bg-white/10 hover:bg-white/20 shrink-0"
+                    >
+                      <VolumeX className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {!speechSupported && (
+                <div className="text-[10px] text-[#ffd28a]">
+                  Voice input requires a browser with Web Speech support (Chrome, Edge, Safari).
+                </div>
+              )}
+
+              <div className="space-y-2 max-h-[240px] overflow-y-auto pr-1">
+                {chatHistory.map((msg) => (
                   <div
-                    key={i}
+                    key={msg.id}
                     className={`rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed ${
                       msg.role === 'user'
                         ? 'bg-white text-[#0f1117] ml-6 font-medium'
                         : 'bg-white/10 text-white/90 mr-4'
                     }`}
                   >
-                    {msg.text}
+                    <div>{msg.text}</div>
+                    <div
+                      className={`text-[9px] mt-1 flex items-center gap-1.5 ${
+                        msg.role === 'user' ? 'text-[#666b75]' : 'text-white/50'
+                      }`}
+                    >
+                      <span>{formatChatTimestamp(msg.createdAt)}</span>
+                      {msg.viaVoice && (
+                        <span className="inline-flex items-center gap-0.5">
+                          <Mic className="w-2.5 h-2.5" /> voice
+                        </span>
+                      )}
+                      {msg.role === 'assistant' && (
+                        <button
+                          type="button"
+                          onClick={() => speakReply(msg.text)}
+                          aria-label="Read aloud"
+                          className="hover:text-white ml-auto"
+                        >
+                          <Volume2 className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ))}
                 {aiBusy && (
@@ -896,6 +1279,7 @@ export const CommsOpsView: React.FC<CommsOpsViewProps> = ({
                     Arranging {timetableKind} timetable...
                   </div>
                 )}
+                <div ref={chatEndRef} />
               </div>
 
               <div className="flex flex-wrap gap-1.5">
@@ -904,7 +1288,7 @@ export const CommsOpsView: React.FC<CommsOpsViewProps> = ({
                     key={qp}
                     type="button"
                     disabled={aiBusy}
-                    onClick={() => handleAskAi(qp)}
+                    onClick={() => handleAskAi(qp, false)}
                     className="rounded-full bg-white/10 hover:bg-white/20 px-2.5 py-1 text-[10px] font-medium text-white/90 text-left disabled:opacity-50"
                   >
                     {qp}
@@ -915,17 +1299,27 @@ export const CommsOpsView: React.FC<CommsOpsViewProps> = ({
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  handleAskAi();
+                  handleAskAi(undefined, false);
                 }}
-                className="flex items-center gap-2 pt-1"
+                className="flex items-center gap-1.5 pt-1"
               >
                 <input
                   type="text"
                   value={chatInput}
                   onChange={(e) => setChatInput(e.target.value)}
-                  placeholder={`Ask to build ${timetableKind} timetable...`}
-                  className="flex-1 rounded-full bg-white/10 border border-white/15 px-3.5 py-2 text-xs text-white placeholder:text-white/50 focus:outline-none focus:border-[var(--clasra-periwinkle)]"
+                  placeholder={`Ask or speak to build ${timetableKind}...`}
+                  className="flex-1 min-w-0 rounded-full bg-white/10 border border-white/15 px-3.5 py-2 text-xs text-white placeholder:text-white/50 focus:outline-none focus:border-[var(--clasra-periwinkle)]"
                 />
+                <button
+                  type="button"
+                  onClick={startListeningOnce}
+                  disabled={isListening || aiBusy}
+                  aria-label="Speak one message"
+                  title="Speak one instruction"
+                  className="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center shrink-0 disabled:opacity-40"
+                >
+                  <Mic className="w-3.5 h-3.5" />
+                </button>
                 <button
                   type="submit"
                   disabled={aiBusy || !chatInput.trim()}
@@ -939,61 +1333,169 @@ export const CommsOpsView: React.FC<CommsOpsViewProps> = ({
           </div>
         </section>
 
-        {/* Daily Attendance Register (scoped to active class) */}
-        <section className="rounded-[24px] border border-[var(--clasra-line)] p-5 sm:p-6 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+        {/* Categorized Daily Attendance (3 Interactive Group Cards) */}
+        <section className="clasra-card rounded-[26px] p-5 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="font-display text-lg font-bold text-[#0f1117]">
-                Daily Attendance Register · {activeClass?.name || 'All'}
+                Daily Attendance · {today}
               </h2>
               <p className="text-xs text-[#666b75]">
-                {today} · {presentCount} of {displayStudents.length} marked present
+                Tap any category card below to view or update the students in that group.
               </p>
             </div>
-            <CheckCircle2 className="w-5 h-5 text-[#1c8549]" />
+            <select
+              aria-label="Filter attendance by class"
+              value={attendanceClassFilter}
+              onChange={(e) => setAttendanceClassFilter(e.target.value)}
+              className="rounded-full border border-[#dfe3ea] bg-white px-4 py-2 text-xs font-semibold text-[#0f1117]"
+            >
+              <option value="all">All Classes ({state.students.length})</option>
+              {state.classes.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
           </div>
-          <div className="divide-y divide-[#f2f4f7] max-h-[360px] overflow-y-auto">
-            {displayStudents.map((st) => {
-              const rec = state.attendance.find((a) => a.studentId === st.id && a.date === today);
-              const current = rec?.status || 'present';
-              return (
-                <div key={st.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <div className="text-sm font-semibold text-[#141517]">
-                      {st.surname} {st.firstName}
-                    </div>
-                    <div className="text-xs font-mono-num text-[#8a909b]">{st.admissionNumber}</div>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    {(['present', 'absent', 'late', 'excused'] as AttendanceRecord['status'][]).map((s) => (
-                      <button
-                        key={s}
-                        type="button"
-                        onClick={() => onMarkAttendance(st.id, s)}
-                        className={`px-3 py-1.5 rounded-full text-xs font-semibold capitalize clasra-transition ${
-                          current === s
-                            ? s === 'absent'
-                              ? 'bg-[#b83220] text-white'
-                              : s === 'late'
-                                ? 'bg-[#d99b1e] text-white'
-                                : 'bg-[#0f1117] text-white'
-                            : 'bg-[#f4f6f9] text-[#5c626d]'
-                        }`}
-                      >
-                        {s}
-                      </button>
-                    ))}
-                  </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <button
+              type="button"
+              onClick={() => setOpenAttendanceGroup((g) => (g === 'present' ? null : 'present'))}
+              className={`rounded-[22px] p-5 text-left clasra-transition flex items-center justify-between ${
+                openAttendanceGroup === 'present'
+                  ? 'bg-[var(--clasra-mint)] ring-2 ring-[#1c6b3a]'
+                  : 'bg-[var(--clasra-mint)]/85 hover:brightness-97'
+              }`}
+            >
+              <div>
+                <div className="text-xs font-semibold text-[#1c6b3a]">Present</div>
+                <div className="font-display text-3xl font-bold font-mono-num text-[#0f1117] mt-1">
+                  {presentStudents.length}
                 </div>
-              );
-            })}
+                <div className="text-[11px] text-[#235c37] mt-0.5">
+                  {pct(presentStudents.length)}% of class · Tap to view
+                </div>
+              </div>
+              <CheckCircle2 className="w-8 h-8 text-[#1c6b3a]/80 shrink-0" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setOpenAttendanceGroup((g) => (g === 'late' ? null : 'late'))}
+              className={`rounded-[22px] p-5 text-left clasra-transition flex items-center justify-between ${
+                openAttendanceGroup === 'late'
+                  ? 'bg-[var(--clasra-butter)] ring-2 ring-[#8c5d12]'
+                  : 'bg-[var(--clasra-butter)]/90 hover:brightness-97'
+              }`}
+            >
+              <div>
+                <div className="text-xs font-semibold text-[#8c5d12]">Late</div>
+                <div className="font-display text-3xl font-bold font-mono-num text-[#0f1117] mt-1">
+                  {lateStudents.length}
+                </div>
+                <div className="text-[11px] text-[#6b5614] mt-0.5">
+                  {pct(lateStudents.length)}% of class · Tap to view
+                </div>
+              </div>
+              <Clock3 className="w-8 h-8 text-[#8c5d12]/80 shrink-0" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                setOpenAttendanceGroup((g) => (g === 'absent_excused' ? null : 'absent_excused'))
+              }
+              className={`rounded-[22px] p-5 text-left clasra-transition flex items-center justify-between ${
+                openAttendanceGroup === 'absent_excused'
+                  ? 'bg-[#ffd9f5] ring-2 ring-[#9c2a6b]'
+                  : 'bg-[#ffd9f5]/85 hover:brightness-97'
+              }`}
+            >
+              <div>
+                <div className="text-xs font-semibold text-[#7a1e53]">Absent / Excused</div>
+                <div className="font-display text-3xl font-bold font-mono-num text-[#0f1117] mt-1">
+                  {absentExcusedStudents.length}
+                </div>
+                <div className="text-[11px] text-[#661951] mt-0.5">
+                  {pct(absentExcusedStudents.length)}% of class · Tap to view
+                </div>
+              </div>
+              <UserX className="w-8 h-8 text-[#7a1e53]/80 shrink-0" />
+            </button>
           </div>
+
+          {openAttendanceGroup && (
+            <div className="rounded-[20px] border border-[var(--clasra-line)] bg-[#fcfbfe] overflow-hidden">
+              <div className="px-4 py-3 bg-[#f4f3fa] flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-[#0f1117]">
+                  {openAttendanceGroup === 'present'
+                    ? `Present Students (${presentStudents.length})`
+                    : openAttendanceGroup === 'late'
+                      ? `Late Students (${lateStudents.length})`
+                      : `Absent / Excused Students (${absentExcusedStudents.length})`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setOpenAttendanceGroup(null)}
+                  className="text-xs font-semibold text-[#5a606d] hover:text-[#0f1117]"
+                >
+                  Close list
+                </button>
+              </div>
+              {activeGroupList.length === 0 ? (
+                <p className="p-5 text-center text-xs text-[#666b75]">
+                  No students in this category right now.
+                </p>
+              ) : (
+                <div className="divide-y divide-[#f0eef8] max-h-[360px] overflow-y-auto px-4">
+                  {activeGroupList.map((st) => {
+                    const current = statusOf(st.id);
+                    const clsName = state.classes.find((c) => c.id === st.classId)?.name || st.classId;
+                    return (
+                      <div key={st.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="text-sm font-semibold text-[#141517]">
+                            {st.surname} {st.firstName}
+                          </div>
+                          <div className="text-xs font-mono-num text-[#8a909b]">
+                            {clsName} · {st.admissionNumber}
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {(['present', 'late', 'absent', 'excused'] as AttendanceRecord['status'][]).map((s) => (
+                            <button
+                              key={s}
+                              type="button"
+                              onClick={() => onMarkAttendance(st.id, s)}
+                              className={`px-3 py-1 rounded-full text-xs font-semibold capitalize clasra-transition ${
+                                current === s
+                                  ? s === 'absent'
+                                    ? 'bg-[#b83220] text-white'
+                                    : s === 'late'
+                                      ? 'bg-[#d99b1e] text-white'
+                                      : 'bg-[#0f1117] text-white'
+                                  : 'bg-[#f4f6f9] text-[#5c626d]'
+                              }`}
+                            >
+                              {s}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
         </section>
       </div>
     );
   }
 
-  // --- COMMS MODE: General School Announcements & Holidays + Fee Reminders ---
+  // --- COMMS MODE ---
   const daytimeNow = isDaytimeInLagos(new Date().toISOString());
   const channelCards = [
     { key: 'whatsapp', label: 'WhatsApp', icon: MessageSquare },
@@ -1003,7 +1505,6 @@ export const CommsOpsView: React.FC<CommsOpsViewProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Clean Channel Status Strip (no vendor names exposed to schools) */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         {channelCards.map(({ key, label, icon: Icon }) => {
           const info = providers[key];
@@ -1031,7 +1532,7 @@ export const CommsOpsView: React.FC<CommsOpsViewProps> = ({
       </div>
 
       {/* General School Announcement & Holiday Composer */}
-      <section className="rounded-[24px] bg-[var(--clasra-lavender)]/45 border border-[#e3dbfb] p-5 sm:p-6 space-y-4">
+      <section className="clasra-kpi rounded-[26px] bg-[#f1ebff] border-[#dcd1fa] p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-start gap-3">
             <div className="w-10 h-10 rounded-full bg-[#0f1117] text-white flex items-center justify-center shrink-0">
@@ -1048,7 +1549,6 @@ export const CommsOpsView: React.FC<CommsOpsViewProps> = ({
           </div>
         </div>
 
-        {/* Preset pills */}
         <div className="flex flex-wrap gap-2">
           {ANNOUNCEMENT_PRESETS.map((preset) => (
             <button
@@ -1187,7 +1687,7 @@ export const CommsOpsView: React.FC<CommsOpsViewProps> = ({
       </section>
 
       {/* Queue Fee Reminders & Outbox */}
-      <section className="rounded-[24px] border border-[var(--clasra-line)] p-5 sm:p-6 space-y-4">
+      <section className="clasra-card rounded-[26px] p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="font-display text-lg font-bold text-[#0f1117]">

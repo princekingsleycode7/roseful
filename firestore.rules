@@ -242,8 +242,8 @@ service cloud.firestore {
 
       // Scoped school workspace slices (setup, classes, subjects, grading, attendance, access rules, fee structures, report cards)
       match /workspace/{docId} {
-        allow get: if isValidId(docId) && isSchoolMember(schoolId);
-        allow list: if isSchoolMember(schoolId);
+        allow get: if isValidId(docId) && isStaffMember(schoolId);
+        allow list: if isStaffMember(schoolId);
         allow create, update: if isValidId(docId) && isStaffMember(schoolId);
         allow delete: if false;
       }

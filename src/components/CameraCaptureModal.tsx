@@ -6,6 +6,8 @@ interface CameraCaptureModalProps {
   onClose: () => void;
   onCapture: (dataUrl: string, width: number, height: number) => void;
   onChooseFile: () => void;
+  keepOpenAfterCapture?: boolean;
+  queueSummary?: string;
 }
 
 export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
@@ -13,6 +15,8 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
   onClose,
   onCapture,
   onChooseFile,
+  keepOpenAfterCapture = false,
+  queueSummary,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -20,6 +24,8 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
   const [isReady, setIsReady] = useState(false);
   const [isStarting, setIsStarting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [sessionShots, setSessionShots] = useState(0);
+  const [flashActive, setFlashActive] = useState(false);
 
   const stopStream = () => {
     if (streamRef.current) {
@@ -36,6 +42,8 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
       stopStream();
       setIsReady(false);
       setErrorMsg('');
+      setSessionShots(0);
+      setFlashActive(false);
       return;
     }
 
@@ -147,6 +155,13 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
 
     ctx.drawImage(video, 0, 0, targetW, targetH);
     const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
+    if (keepOpenAfterCapture) {
+      setSessionShots((c) => c + 1);
+      setFlashActive(true);
+      window.setTimeout(() => setFlashActive(false), 180);
+      onCapture(dataUrl, targetW, targetH);
+      return;
+    }
     stopStream();
     onCapture(dataUrl, targetW, targetH);
     onClose();
@@ -163,9 +178,11 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-white/10">
           <div>
-            <h3 className="font-display text-base font-bold">Take Photo</h3>
+            <h3 className="font-display text-base font-bold">
+              {keepOpenAfterCapture ? 'Batch Photo Capture' : 'Take Photo'}
+            </h3>
             <p className="text-xs text-[#a6aab3]">
-              Frame the notebook page or score sheet clearly in good light.
+              {queueSummary || 'Frame the notebook page or score sheet clearly in good light.'}
             </p>
           </div>
           <button
@@ -198,6 +215,14 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
                   aria-hidden="true"
                   className="pointer-events-none absolute inset-6 rounded-2xl border border-white/45"
                 />
+              )}
+              {flashActive && (
+                <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-white/75" />
+              )}
+              {keepOpenAfterCapture && sessionShots > 0 && (
+                <div className="absolute top-3 left-1/2 -translate-x-1/2 rounded-full bg-[#0f1117]/85 border border-white/20 px-3.5 py-1 text-[11px] font-semibold text-[#cdf3da]">
+                  {sessionShots} captured · processing in background
+                </div>
               )}
               {isStarting && !isReady && (
                 <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-xs text-[#c5c9d2]">
@@ -247,21 +272,34 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
             className="inline-flex items-center gap-2 rounded-full bg-[var(--clasra-sky-cta)] text-[#141517] px-6 py-2.5 text-xs font-bold hover:brightness-95 disabled:opacity-40"
           >
             <Camera className="w-4 h-4" />
-            Capture
+            {keepOpenAfterCapture ? 'Snap Page' : 'Capture'}
           </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              stopStream();
-              onClose();
-              onChooseFile();
-            }}
-            className="inline-flex items-center gap-1.5 rounded-full border border-white/20 px-4 py-2 text-xs font-semibold text-white hover:bg-white/10"
-          >
-            <Upload className="w-3.5 h-3.5" />
-            Upload
-          </button>
+          {keepOpenAfterCapture ? (
+            <button
+              type="button"
+              onClick={() => {
+                stopStream();
+                onClose();
+              }}
+              className="inline-flex items-center gap-1.5 rounded-full bg-white text-[#0f1117] px-4 py-2 text-xs font-bold hover:bg-white/90"
+            >
+              Done{sessionShots > 0 ? ` (${sessionShots})` : ''}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                stopStream();
+                onClose();
+                onChooseFile();
+              }}
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/20 px-4 py-2 text-xs font-semibold text-white hover:bg-white/10"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              Upload
+            </button>
+          )}
         </div>
       </div>
     </div>
