@@ -222,11 +222,11 @@ function getConfiguredAdminEmail(): string {
 }
 
 function getConfiguredEnvPassword(): string {
-  return process.env.SUPER_ADMIN_PASSWORD || '';
+  return (process.env.SUPER_ADMIN_PASSWORD || '').trim();
 }
 
 function getRosefulDemoEnvPassword(): string {
-  return process.env.ROSEFUL_DEMO_PASSWORD || '';
+  return (process.env.ROSEFUL_DEMO_PASSWORD || '').trim();
 }
 
 async function getStoredSuperAdminAsync(): Promise<StoredAdminCredential | null> {
@@ -576,15 +576,30 @@ export async function getExpressApp(): Promise<express.Express> {
   if (cachedExpressApp) return cachedExpressApp;
   const app = express();
 
-  // Capture raw body for Paystack HMAC-SHA512 webhook verification
-  app.use(
-    express.json({
-      limit: '15mb',
-      verify: (req: express.Request & { rawBody?: Buffer }, _res, buf) => {
-        req.rawBody = buf;
-      },
-    })
-  );
+  // Capture raw body for Paystack HMAC-SHA512 webhook verification (safe when Vercel pre-parses req.body)
+  const jsonParser = express.json({
+    limit: '15mb',
+    verify: (req: express.Request & { rawBody?: Buffer }, _res, buf) => {
+      req.rawBody = buf;
+    },
+  });
+  app.use((req, res, next) => {
+    if (req.body !== undefined && req.readableEnded) return next();
+    return jsonParser(req, res, next);
+  });
+
+  // Public deployment health check (booleans only — never exposes secret values, keys, or emails)
+  app.get('/api/health', (_req, res) => {
+    res.json({
+      ok: true,
+      runtime: isVercel ? 'vercel' : 'node',
+      supabaseConfigured: isSupabaseConfigured(),
+      superAdminPasswordSet: Boolean(getConfiguredEnvPassword()),
+      rosefulDemoPasswordSet: Boolean(getRosefulDemoEnvPassword()),
+      sessionSecretSet: Boolean(process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim()),
+      geminiConfigured: Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'),
+    });
+  });
 
   // Admin authentication status (public, never leaks secrets)
   app.get('/api/auth/status', async (req, res) => {
@@ -2351,6 +2366,11 @@ export async function getExpressApp(): Promise<express.Express> {
         error: err instanceof Error ? err.message : 'Assistant request failed.',
       });
     }
+  });
+
+  // Ensure unknown /api/* requests always return JSON instead of SPA HTML
+  app.all('/api/*', (req, res) => {
+    res.status(404).json({ error: `API route not found: ${req.method} ${req.path}` });
   });
 
   cachedExpressApp = app;
