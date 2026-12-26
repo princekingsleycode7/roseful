@@ -1,4 +1,4 @@
-import { AssessmentScheme, ExtractedCell, ScoreSheet, ScoreSheetRow, SheetStatus } from './types';
+import { AssessmentScheme, ExtractedCell, ScoreSheet, ScoreSheetRow, SheetStatus } from './types.js';
 
 export function validateAssessmentScheme(scheme: AssessmentScheme): { valid: boolean; errors: string[] } {
   const errors: string[] = [];

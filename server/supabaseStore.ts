@@ -1,5 +1,5 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
-import type { WorkspaceState } from '../src/domain/types';
+import type { WorkspaceState } from '../src/domain/types.js';
 
 export interface StoredAdminCredential {
   email: string;

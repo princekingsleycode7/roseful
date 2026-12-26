@@ -1,4 +1,4 @@
-import { DEFAULT_JSS_GRADING_SCALE, DEFAULT_SSS_GRADING_SCALE, resolveGrade } from '../domain/grading';
+import { DEFAULT_JSS_GRADING_SCALE, DEFAULT_SSS_GRADING_SCALE, resolveGrade } from '../domain/grading.js';
 import {
   AccessAttempt,
   AccessEntitlement,
@@ -29,7 +29,7 @@ import {
   TimetableSlot,
   Track,
   WorkspaceState,
-} from '../domain/types';
+} from '../domain/types.js';
 
 export const ROSEFUL_DEMO_EMAIL = 'roseful@gmail.com';
 

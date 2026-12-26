@@ -1,4 +1,4 @@
-import { SchoolClass, Track } from './types';
+import { SchoolClass, Track } from './types.js';
 
 export interface ParsedStudentImportRow {
   rowNumber: number;

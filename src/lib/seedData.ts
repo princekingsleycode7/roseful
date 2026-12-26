@@ -1,4 +1,4 @@
-import { DEFAULT_JSS_GRADING_SCALE, DEFAULT_SSS_GRADING_SCALE } from '../domain/grading';
+import { DEFAULT_JSS_GRADING_SCALE, DEFAULT_SSS_GRADING_SCALE } from '../domain/grading.js';
 import {
   AccessMode,
   AppRole,
@@ -8,7 +8,7 @@ import {
   SheetStatus,
   Track,
   WorkspaceState,
-} from '../domain/types';
+} from '../domain/types.js';
 
 export function createInitialSeedState(schoolId = 'clasra-demo-college'): WorkspaceState {
   const now = '2026-12-25T09:30:00Z';

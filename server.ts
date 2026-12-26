@@ -8,11 +8,11 @@ import { GoogleGenAI } from '@google/genai';
 import { PDFDocument, rgb, StandardFonts } from 'pdf-lib';
 import QRCode from 'qrcode';
 import { z } from 'zod';
-import { formatNaira } from './src/domain/money';
-import { formatOrdinal } from './src/domain/grading';
-import { evaluateResultAccess, isValidSixDigitCode } from './src/domain/access';
-import { AccessMode, WorkspaceState } from './src/domain/types';
-import { createRosefulDemoState } from './src/lib/rosefulDemoData';
+import { formatNaira } from './src/domain/money.js';
+import { formatOrdinal } from './src/domain/grading.js';
+import { evaluateResultAccess, isValidSixDigitCode } from './src/domain/access.js';
+import { AccessMode, WorkspaceState } from './src/domain/types.js';
+import { createRosefulDemoState } from './src/lib/rosefulDemoData.js';
 import {
   createSignedStorageUrl,
   dbCreateSchoolAdmin,
@@ -33,7 +33,7 @@ import {
   StoredAdminCredential,
   StoredSchoolAdmin,
   uploadFileToSupabaseStorage,
-} from './server/supabaseStore';
+} from './server/supabaseStore.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);

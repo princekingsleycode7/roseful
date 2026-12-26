@@ -1,10 +1,10 @@
-import { DEFAULT_JSS_GRADING_SCALE, DEFAULT_SSS_GRADING_SCALE } from '../domain/grading';
+import { DEFAULT_JSS_GRADING_SCALE, DEFAULT_SSS_GRADING_SCALE } from '../domain/grading.js';
 import {
   AccessMode,
   LevelBand,
   NotificationChannel,
   WorkspaceState,
-} from '../domain/types';
+} from '../domain/types.js';
 
 function deriveInitials(name: string): string {
   const parts = name

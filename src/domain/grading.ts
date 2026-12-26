@@ -1,4 +1,4 @@
-import { GradeBand, GradingScale, LevelBand } from './types';
+import { GradeBand, GradingScale, LevelBand } from './types.js';
 
 export const DEFAULT_SSS_GRADING_SCALE: GradingScale = {
   id: 'scale-sss-default',

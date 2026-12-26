@@ -1,4 +1,4 @@
-import { addKobo, assertIntegerKobo, subtractKobo } from './money';
+import { addKobo, assertIntegerKobo, subtractKobo } from './money.js';
 import {
   FeeStructure,
   Invoice,
@@ -7,7 +7,7 @@ import {
   LedgerEntryType,
   PaymentRecord,
   Student,
-} from './types';
+} from './types.js';
 
 export function buildStudentInvoice(params: {
   schoolId: string;

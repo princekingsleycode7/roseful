@@ -1,5 +1,5 @@
-import { toLagosDateString } from './access';
-import { Guardian, Invoice, NotificationChannel, NotificationOutboxItem } from './types';
+import { toLagosDateString } from './access.js';
+import { Guardian, Invoice, NotificationChannel, NotificationOutboxItem } from './types.js';
 
 export const FEE_REMINDER_OFFSETS_DAYS = [-7, 0, 3, 14] as const;
 

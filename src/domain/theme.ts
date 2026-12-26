@@ -1,4 +1,4 @@
-import { SchoolConfig } from './types';
+import { SchoolConfig } from './types.js';
 
 const SAFE_HEX = /^#[0-9a-fA-F]{6}$/;
 

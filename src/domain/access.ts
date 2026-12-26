@@ -1,4 +1,4 @@
-import { AccessAttempt, AccessEntitlement, AccessMode, AccessRule, Student } from './types';
+import { AccessAttempt, AccessEntitlement, AccessMode, AccessRule, Student } from './types.js';
 
 export const DEFAULT_PIN_LENGTH = 6;
 export const DEFAULT_OTP_EXPIRY_MINUTES = 60;
