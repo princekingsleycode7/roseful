@@ -13,22 +13,60 @@ import { formatOrdinal } from './src/domain/grading';
 import { evaluateResultAccess, isValidSixDigitCode } from './src/domain/access';
 import { AccessMode, WorkspaceState } from './src/domain/types';
 import { createRosefulDemoState } from './src/lib/rosefulDemoData';
+import {
+  createSignedStorageUrl,
+  dbCreateSchoolAdmin,
+  dbDeleteSchoolAdmin,
+  dbGetSchoolAdminByEmail,
+  dbGetSchoolAdminById,
+  dbGetSuperAdmin,
+  dbGetWorkspace,
+  dbIsTokenRevoked,
+  dbListPublicPortalWorkspaces,
+  dbListSchoolAdmins,
+  dbRevokeToken,
+  dbSaveSuperAdmin,
+  dbSaveWorkspace,
+  dbSyncPublicPortalWorkspace,
+  dbUpdateSchoolAdmin,
+  isSupabaseConfigured,
+  StoredAdminCredential,
+  StoredSchoolAdmin,
+  uploadFileToSupabaseStorage,
+} from './server/supabaseStore';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
 const isProd = process.env.NODE_ENV === 'production';
+const isVercel = Boolean(process.env.VERCEL);
 
 // Server-side admin auth configuration (never exposes secrets to browser)
+if (isVercel && !process.env.SESSION_SECRET) {
+  console.warn(
+    'Warning: SESSION_SECRET is not set on Vercel. Set a fixed SESSION_SECRET env var so login sessions survive serverless cold starts.'
+  );
+}
 const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000; // 8 hours
 const MAX_LOGIN_ATTEMPTS = 5;
 const LOGIN_LOCKOUT_MS = 5 * 60 * 1000; // 5 minutes
 const DEFAULT_SUPER_ADMIN_EMAIL = 'classra.superadmin@classra.com';
+const ROSEFUL_DEMO_ID = 'sch-6a56a67c33a3';
+const ROSEFUL_DEMO_EMAIL = 'roseful@gmail.com';
+const ROSEFUL_DEMO_NAME = 'ROSEFUL ACADEMY';
 const AUTH_STORE_DIR = path.resolve(__dirname, '.clasra-data');
 const AUTH_STORE_FILE = path.join(AUTH_STORE_DIR, 'auth-store.json');
 const WORKSPACE_STORE_DIR = path.join(AUTH_STORE_DIR, 'workspaces');
+
+function isRosefulDemoEmail(email: string): boolean {
+  return email.trim().toLowerCase() === ROSEFUL_DEMO_EMAIL;
+}
+
+function isRosefulDemoId(id?: string): boolean {
+  return id === ROSEFUL_DEMO_ID;
+}
 
 function getWorkspaceFileForKey(key: string): string {
   const safe = key.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 80) || 'default';
@@ -51,30 +89,15 @@ function loadWorkspaceFromDisk(key: string): WorkspaceState | null {
 }
 
 function saveWorkspaceToDisk(key: string, workspace: WorkspaceState): void {
-  fs.mkdirSync(WORKSPACE_STORE_DIR, { recursive: true });
-  const file = getWorkspaceFileForKey(key);
-  const tmpFile = `${file}.tmp`;
-  fs.writeFileSync(tmpFile, JSON.stringify(workspace), { encoding: 'utf8', mode: 0o600 });
-  fs.renameSync(tmpFile, file);
-}
-
-interface StoredAdminCredential {
-  email: string;
-  salt: string;
-  hash: string; // scrypt hex (never plaintext)
-  claimedAt: string;
-}
-
-interface StoredSchoolAdmin {
-  id: string;
-  schoolName: string;
-  email: string;
-  salt: string;
-  hash: string; // scrypt hex (never plaintext)
-  status: 'active' | 'suspended';
-  createdAt: string;
-  updatedAt: string;
-  tokenVersion: number;
+  try {
+    fs.mkdirSync(WORKSPACE_STORE_DIR, { recursive: true });
+    const file = getWorkspaceFileForKey(key);
+    const tmpFile = `${file}.tmp`;
+    fs.writeFileSync(tmpFile, JSON.stringify(workspace), { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmpFile, file);
+  } catch {
+    // Ignore read-only filesystem errors on serverless hosts like Vercel
+  }
 }
 
 interface AuthStoreData {
@@ -98,37 +121,98 @@ function loadAuthStore(): AuthStoreData {
 }
 
 function saveAuthStore(store: AuthStoreData): void {
-  fs.mkdirSync(AUTH_STORE_DIR, { recursive: true });
-  const tmpFile = `${AUTH_STORE_FILE}.tmp`;
-  fs.writeFileSync(tmpFile, JSON.stringify(store, null, 2), { encoding: 'utf8', mode: 0o600 });
-  fs.renameSync(tmpFile, AUTH_STORE_FILE);
+  try {
+    fs.mkdirSync(AUTH_STORE_DIR, { recursive: true });
+    const tmpFile = `${AUTH_STORE_FILE}.tmp`;
+    fs.writeFileSync(tmpFile, JSON.stringify(store, null, 2), { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmpFile, AUTH_STORE_FILE);
+  } catch {
+    // Ignore read-only filesystem errors on serverless hosts like Vercel
+  }
 }
 
 const authStore: AuthStoreData = loadAuthStore();
 const revokedTokenIds = new Set<string>();
 const failedLoginTracker = new Map<string, { count: number; lockedUntil: number }>();
 
-// Public Result Portal in-memory index (seeded with Roseful Academy demo; updated via authenticated /api/public/results/sync)
+// Public Result Portal in-memory index seeded with Roseful Academy demo
 const publicPortalSchools = new Map<string, WorkspaceState>();
-const initialRoseful = createRosefulDemoState('sch-6a56a67c33a3', 'ROSEFUL ACADEMY', 'roseful@gmail.com');
+const initialRoseful =
+  loadWorkspaceFromDisk(ROSEFUL_DEMO_ID) ||
+  createRosefulDemoState(ROSEFUL_DEMO_ID, ROSEFUL_DEMO_NAME, ROSEFUL_DEMO_EMAIL);
 publicPortalSchools.set(initialRoseful.school.id, initialRoseful);
 
 const portalAttemptTracker = new Map<string, { count: number; lockedUntil: number }>();
 const PORTAL_MAX_ATTEMPTS = 3;
 const PORTAL_LOCKOUT_MS = 60 * 60 * 1000; // 1 hour
 
-function findStudentAcrossPortal(admissionNumberUpper: string) {
+async function loadPersistedWorkspace(key: string): Promise<WorkspaceState | null> {
+  // Keep Roseful Academy demo backed by local file (AI Studio) or clean code seed (Vercel)
+  if (isRosefulDemoId(key) || isRosefulDemoEmail(key)) {
+    const localDemo = loadWorkspaceFromDisk(ROSEFUL_DEMO_ID);
+    if (localDemo) return localDemo;
+    return publicPortalSchools.get(ROSEFUL_DEMO_ID) || initialRoseful;
+  }
+  if (isSupabaseConfigured()) {
+    try {
+      const remote = await dbGetWorkspace(key);
+      if (remote) return remote;
+    } catch (err) {
+      console.warn('Supabase workspace read warning:', err instanceof Error ? err.message : err);
+    }
+  }
+  return loadWorkspaceFromDisk(key);
+}
+
+async function persistWorkspace(key: string, workspace: WorkspaceState): Promise<void> {
+  // Roseful Academy demo stays isolated from real client Supabase accounts
+  if (isRosefulDemoId(key) || isRosefulDemoEmail(key)) {
+    saveWorkspaceToDisk(ROSEFUL_DEMO_ID, workspace);
+    publicPortalSchools.set(ROSEFUL_DEMO_ID, workspace);
+    return;
+  }
+  if (isSupabaseConfigured()) {
+    await dbSaveWorkspace(key, workspace);
+    if (workspace.school.id && workspace.school.id !== 'clasra-neutral') {
+      await dbSyncPublicPortalWorkspace(key, workspace);
+      publicPortalSchools.set(workspace.school.id, workspace);
+    }
+    return;
+  }
+  saveWorkspaceToDisk(key, workspace);
+  if (workspace.school.id && workspace.school.id !== 'clasra-neutral') {
+    publicPortalSchools.set(workspace.school.id, workspace);
+  }
+}
+
+async function findStudentAcrossPortalAsync(admissionNumberUpper: string) {
   for (const ws of publicPortalSchools.values()) {
     const student = ws.students.find((s) => s.admissionNumber.trim().toUpperCase() === admissionNumberUpper);
     if (student) return { ws, student };
   }
+  if (isSupabaseConfigured()) {
+    const remoteWorkspaces = await dbListPublicPortalWorkspaces();
+    for (const ws of remoteWorkspaces) {
+      publicPortalSchools.set(ws.school.id, ws);
+      const student = ws.students.find((s) => s.admissionNumber.trim().toUpperCase() === admissionNumberUpper);
+      if (student) return { ws, student };
+    }
+  }
   return null;
 }
 
-function findReportCardByCode(codeUpper: string) {
+async function findReportCardByCodeAsync(codeUpper: string) {
   for (const ws of publicPortalSchools.values()) {
     const card = ws.reportCards.find((r) => r.verificationCode.trim().toUpperCase() === codeUpper);
     if (card) return { ws, card };
+  }
+  if (isSupabaseConfigured()) {
+    const remoteWorkspaces = await dbListPublicPortalWorkspaces();
+    for (const ws of remoteWorkspaces) {
+      publicPortalSchools.set(ws.school.id, ws);
+      const card = ws.reportCards.find((r) => r.verificationCode.trim().toUpperCase() === codeUpper);
+      if (card) return { ws, card };
+    }
   }
   return null;
 }
@@ -141,8 +225,91 @@ function getConfiguredEnvPassword(): string {
   return process.env.SUPER_ADMIN_PASSWORD || '';
 }
 
-function isSetupNeeded(): boolean {
-  return !getConfiguredEnvPassword() && !authStore.superAdmin;
+function getRosefulDemoEnvPassword(): string {
+  return process.env.ROSEFUL_DEMO_PASSWORD || '';
+}
+
+async function getStoredSuperAdminAsync(): Promise<StoredAdminCredential | null> {
+  if (isSupabaseConfigured()) {
+    try {
+      const remote = await dbGetSuperAdmin();
+      if (remote) return remote;
+    } catch (err) {
+      console.warn('Supabase super admin read warning:', err instanceof Error ? err.message : err);
+    }
+  }
+  return authStore.superAdmin;
+}
+
+async function getSchoolAdminByEmailAsync(email: string): Promise<StoredSchoolAdmin | null> {
+  const normalized = email.trim().toLowerCase();
+  // Always keep local Roseful Academy demo account accessible when present on disk
+  if (isRosefulDemoEmail(normalized)) {
+    const localRoseful = authStore.schoolAdmins.find((a) => isRosefulDemoEmail(a.email));
+    if (localRoseful) return localRoseful;
+  }
+  if (isSupabaseConfigured()) {
+    try {
+      const remote = await dbGetSchoolAdminByEmail(normalized);
+      if (remote) return remote;
+    } catch (err) {
+      console.warn('Supabase school email lookup warning:', err instanceof Error ? err.message : err);
+    }
+  }
+  return authStore.schoolAdmins.find((a) => safeEqualText(a.email.toLowerCase(), normalized)) || null;
+}
+
+async function getSchoolAdminByIdAsync(id: string): Promise<StoredSchoolAdmin | null> {
+  if (isRosefulDemoId(id)) {
+    const localRoseful = authStore.schoolAdmins.find((a) => a.id === ROSEFUL_DEMO_ID);
+    if (localRoseful) return localRoseful;
+    if (getRosefulDemoEnvPassword()) {
+      const now = new Date().toISOString();
+      return {
+        id: ROSEFUL_DEMO_ID,
+        schoolName: ROSEFUL_DEMO_NAME,
+        email: ROSEFUL_DEMO_EMAIL,
+        salt: '',
+        hash: '',
+        status: 'active',
+        isDemo: true,
+        tokenVersion: 1,
+        createdAt: now,
+        updatedAt: now,
+      };
+    }
+  }
+  if (isSupabaseConfigured()) {
+    try {
+      const remote = await dbGetSchoolAdminById(id);
+      if (remote) return remote;
+    } catch (err) {
+      console.warn('Supabase school id lookup warning:', err instanceof Error ? err.message : err);
+    }
+  }
+  return authStore.schoolAdmins.find((a) => a.id === id) || null;
+}
+
+async function listSchoolAdminsAsync(): Promise<StoredSchoolAdmin[]> {
+  if (isSupabaseConfigured()) {
+    try {
+      const remote = await dbListSchoolAdmins();
+      const localRoseful = authStore.schoolAdmins.find((a) => isRosefulDemoId(a.id));
+      if (localRoseful && !remote.some((a) => a.id === localRoseful.id)) {
+        return [{ ...localRoseful, isDemo: true }, ...remote];
+      }
+      return remote;
+    } catch (err) {
+      console.warn('Supabase school list warning:', err instanceof Error ? err.message : err);
+    }
+  }
+  return authStore.schoolAdmins;
+}
+
+async function isSetupNeededAsync(): Promise<boolean> {
+  if (getConfiguredEnvPassword()) return false;
+  const stored = await getStoredSuperAdminAsync();
+  return !stored;
 }
 
 function hashPassword(password: string, saltHex?: string): { salt: string; hash: string } {
@@ -168,15 +335,16 @@ function generateReadablePassword(): string {
   return `${out.slice(0, 4)}-${out.slice(4, 8)}-${out.slice(8, 12)}`;
 }
 
-function verifySuperAdminPassword(password: string): boolean {
+async function verifySuperAdminPasswordAsync(password: string): Promise<boolean> {
   const envPassword = getConfiguredEnvPassword();
   // Configured environment secret always overrides any claimed fallback hash
   if (envPassword) {
     return safeEqualText(password, envPassword);
   }
-  if (!authStore.superAdmin) return false;
-  const candidate = hashPassword(password, authStore.superAdmin.salt).hash;
-  return safeEqualText(candidate, authStore.superAdmin.hash);
+  const stored = await getStoredSuperAdminAsync();
+  if (!stored) return false;
+  const candidate = hashPassword(password, stored.salt).hash;
+  return safeEqualText(candidate, stored.hash);
 }
 
 function sanitizeSchoolAdmin(acc: StoredSchoolAdmin) {
@@ -185,6 +353,7 @@ function sanitizeSchoolAdmin(acc: StoredSchoolAdmin) {
     schoolName: acc.schoolName,
     email: acc.email,
     status: acc.status,
+    isDemo: Boolean(acc.isDemo || isRosefulDemoId(acc.id)),
     createdAt: acc.createdAt,
     updatedAt: acc.updatedAt,
   };
@@ -223,9 +392,16 @@ function signSessionToken(info: {
   return `${encoded}.${sig}`;
 }
 
-function verifySessionToken(
+async function verifySessionTokenAsync(
   token: string
-): { email: string; role: 'super_admin' | 'school_admin'; schoolName?: string; schoolAdminId?: string; jti: string } | null {
+): Promise<{
+  email: string;
+  role: 'super_admin' | 'school_admin';
+  schoolName?: string;
+  schoolAdminId?: string;
+  jti: string;
+  exp: number;
+} | null> {
   const parts = token.split('.');
   if (parts.length !== 2) return null;
   const [encoded, sig] = parts;
@@ -236,8 +412,12 @@ function verifySessionToken(
     if (!payload?.sub || !payload?.jti || typeof payload.exp !== 'number') return null;
     if (Date.now() > payload.exp) return null;
     if (revokedTokenIds.has(payload.jti)) return null;
+    if (isSupabaseConfigured() && (await dbIsTokenRevoked(payload.jti))) {
+      revokedTokenIds.add(payload.jti);
+      return null;
+    }
     if (payload.role === 'school_admin') {
-      const account = authStore.schoolAdmins.find((a) => a.id === payload.schoolAdminId);
+      const account = payload.schoolAdminId ? await getSchoolAdminByIdAsync(payload.schoolAdminId) : null;
       if (!account || account.status !== 'active' || account.tokenVersion !== payload.tv) {
         return null;
       }
@@ -247,9 +427,15 @@ function verifySessionToken(
         schoolName: account.schoolName,
         schoolAdminId: account.id,
         jti: payload.jti,
+        exp: payload.exp,
       };
     }
-    return { email: String(payload.sub), role: 'super_admin', jti: String(payload.jti) };
+    return {
+      email: String(payload.sub),
+      role: 'super_admin',
+      jti: String(payload.jti),
+      exp: payload.exp,
+    };
   } catch {
     return null;
   }
@@ -261,12 +447,12 @@ function extractBearerToken(req: express.Request): string | null {
   return header.slice(7).trim() || null;
 }
 
-function requireAdmin(req: express.Request, res: express.Response, next: express.NextFunction) {
+async function requireAdmin(req: express.Request, res: express.Response, next: express.NextFunction) {
   const token = extractBearerToken(req);
   if (!token) {
     return res.status(401).json({ error: 'Authentication required. Please sign in.' });
   }
-  const session = verifySessionToken(token);
+  const session = await verifySessionTokenAsync(token);
   if (!session) {
     return res.status(401).json({ error: 'Session expired or invalid. Please sign in again.' });
   }
@@ -281,8 +467,8 @@ function requireAdmin(req: express.Request, res: express.Response, next: express
   next();
 }
 
-function requireSuperAdmin(req: express.Request, res: express.Response, next: express.NextFunction) {
-  requireAdmin(req, res, () => {
+async function requireSuperAdmin(req: express.Request, res: express.Response, next: express.NextFunction) {
+  await requireAdmin(req, res, () => {
     const adminUser = (req as express.Request & { adminUser?: { role: string } }).adminUser;
     if (!adminUser || adminUser.role !== 'super_admin') {
       return res.status(403).json({ error: 'Super admin access required.' });
@@ -302,7 +488,18 @@ function getGeminiClient(): GoogleGenAI | null {
 }
 
 function getProviderStatuses(includeEnvVar = false) {
+  const sbConfigured = isSupabaseConfigured();
   const base = {
+    supabaseDb: {
+      name: 'Supabase Database',
+      connected: sbConfigured,
+      envVar: 'SUPABASE_URL + SUPABASE_SECRET_KEY',
+    },
+    supabaseStorage: {
+      name: 'Supabase File Storage',
+      connected: sbConfigured,
+      envVar: 'SUPABASE_STORAGE_BUCKET',
+    },
     geminiVision: {
       name: 'Gemini Vision Extraction',
       connected: Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'),
@@ -373,7 +570,10 @@ const ExtractRequestSchema = z.object({
   ),
 });
 
-async function startServer() {
+let cachedExpressApp: express.Express | null = null;
+
+export async function getExpressApp(): Promise<express.Express> {
+  if (cachedExpressApp) return cachedExpressApp;
   const app = express();
 
   // Capture raw body for Paystack HMAC-SHA512 webhook verification
@@ -387,10 +587,10 @@ async function startServer() {
   );
 
   // Admin authentication status (public, never leaks secrets)
-  app.get('/api/auth/status', (req, res) => {
+  app.get('/api/auth/status', async (req, res) => {
     const token = extractBearerToken(req);
-    const session = token ? verifySessionToken(token) : null;
-    const needsSetup = isSetupNeeded();
+    const session = token ? await verifySessionTokenAsync(token) : null;
+    const needsSetup = await isSetupNeededAsync();
     res.json({
       needsSetup,
       ...(needsSetup || session?.role === 'super_admin'
@@ -409,8 +609,8 @@ async function startServer() {
   });
 
   // One-time first-run super admin claim/setup (locks permanently once claimed or when env var is set)
-  app.post('/api/auth/setup', (req, res) => {
-    if (!isSetupNeeded()) {
+  app.post('/api/auth/setup', async (req, res) => {
+    if (!(await isSetupNeededAsync())) {
       return res.status(409).json({ error: 'Super admin account is already configured. Please sign in.' });
     }
     const schema = z.object({
@@ -429,13 +629,18 @@ async function startServer() {
     }
 
     const { salt, hash } = hashPassword(parsed.data.password);
-    authStore.superAdmin = {
+    const cred: StoredAdminCredential = {
       email: expectedEmail,
       salt,
       hash,
       claimedAt: new Date().toISOString(),
     };
-    saveAuthStore(authStore);
+    if (isSupabaseConfigured()) {
+      await dbSaveSuperAdmin(cred);
+    } else {
+      authStore.superAdmin = cred;
+      saveAuthStore(authStore);
+    }
     const token = signSessionToken({ email: expectedEmail, role: 'super_admin' });
     return res.json({
       token,
@@ -443,8 +648,8 @@ async function startServer() {
     });
   });
 
-  // Unified sign-in for Super Admin and issued School Admin accounts (with per-IP rate limiting)
-  app.post('/api/auth/login', (req, res) => {
+  // Unified sign-in for Super Admin, issued School Admin accounts, and isolated Roseful Academy demo
+  app.post('/api/auth/login', async (req, res) => {
     const ip = req.ip || req.socket.remoteAddress || 'unknown';
     const record = failedLoginTracker.get(ip);
     if (record && record.lockedUntil > Date.now()) {
@@ -466,10 +671,10 @@ async function startServer() {
 
     // 1. Check Super Admin
     if (safeEqualText(submittedEmail, superAdminEmail)) {
-      if (isSetupNeeded()) {
+      if (await isSetupNeededAsync()) {
         return res.status(409).json({ error: 'Complete first-run super admin setup first.' });
       }
-      if (verifySuperAdminPassword(parsed.data.password)) {
+      if (await verifySuperAdminPasswordAsync(parsed.data.password)) {
         failedLoginTracker.delete(ip);
         const token = signSessionToken({ email: superAdminEmail, role: 'super_admin' });
         return res.json({
@@ -477,9 +682,28 @@ async function startServer() {
           user: { email: superAdminEmail, role: 'super_admin' },
         });
       }
+    } else if (isRosefulDemoEmail(submittedEmail) && getRosefulDemoEnvPassword() && safeEqualText(parsed.data.password, getRosefulDemoEnvPassword())) {
+      // 2a. Optional env-configured Roseful Academy demo login for Vercel (keeps demo isolated from Supabase)
+      failedLoginTracker.delete(ip);
+      const token = signSessionToken({
+        email: ROSEFUL_DEMO_EMAIL,
+        role: 'school_admin',
+        schoolName: ROSEFUL_DEMO_NAME,
+        schoolAdminId: ROSEFUL_DEMO_ID,
+        tv: 1,
+      });
+      return res.json({
+        token,
+        user: {
+          email: ROSEFUL_DEMO_EMAIL,
+          role: 'school_admin',
+          schoolName: ROSEFUL_DEMO_NAME,
+          schoolAdminId: ROSEFUL_DEMO_ID,
+        },
+      });
     } else {
-      // 2. Check issued School Admin accounts
-      const schoolAcc = authStore.schoolAdmins.find((a) => safeEqualText(a.email, submittedEmail));
+      // 2b. Check issued School Admin accounts (Supabase first, local Roseful/fallback second)
+      const schoolAcc = await getSchoolAdminByEmailAsync(submittedEmail);
       if (schoolAcc) {
         if (schoolAcc.status !== 'active') {
           return res.status(403).json({ error: 'This school admin account is suspended. Contact your super admin.' });
@@ -516,22 +740,33 @@ async function startServer() {
   });
 
   // Revoke active session token on sign out
-  app.post('/api/auth/logout', (req, res) => {
+  app.post('/api/auth/logout', async (req, res) => {
     const token = extractBearerToken(req);
-    const session = token ? verifySessionToken(token) : null;
-    if (session) revokedTokenIds.add(session.jti);
+    const session = token ? await verifySessionTokenAsync(token) : null;
+    if (session) {
+      revokedTokenIds.add(session.jti);
+      if (isSupabaseConfigured()) {
+        await dbRevokeToken(session.jti, session.exp).catch(() => {});
+      }
+    }
     res.json({ ok: true });
   });
 
   // Super Admin: List issued school admin accounts
-  app.get('/api/super-admin/schools', requireSuperAdmin, (_req, res) => {
-    res.json({
-      schools: authStore.schoolAdmins.map(sanitizeSchoolAdmin),
-    });
+  app.get('/api/super-admin/schools', requireSuperAdmin, async (_req, res) => {
+    try {
+      const schools = await listSchoolAdminsAsync();
+      res.json({
+        schools: schools.map(sanitizeSchoolAdmin),
+        storageMode: isSupabaseConfigured() ? 'supabase' : 'local',
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Could not load schools.' });
+    }
   });
 
-  // Super Admin: Issue a new school admin login (generates strong password if omitted)
-  app.post('/api/super-admin/schools', requireSuperAdmin, (req, res) => {
+  // Super Admin: Issue a new school admin login (persisted to Supabase when configured)
+  app.post('/api/super-admin/schools', requireSuperAdmin, async (req, res) => {
     const schema = z.object({
       schoolName: z.string().trim().min(2, 'Enter a school name.').max(120),
       email: z.string().trim().email('Enter a valid school admin email.'),
@@ -546,7 +781,7 @@ async function startServer() {
     if (normalizedEmail === getConfiguredAdminEmail()) {
       return res.status(400).json({ error: 'Cannot reuse the super admin email for a school account.' });
     }
-    if (authStore.schoolAdmins.some((a) => a.email === normalizedEmail)) {
+    if (await getSchoolAdminByEmailAsync(normalizedEmail)) {
       return res.status(409).json({ error: 'A school admin account with this email already exists.' });
     }
 
@@ -565,50 +800,76 @@ async function startServer() {
       salt,
       hash,
       status: 'active',
+      isDemo: false,
       createdAt: now,
       updatedAt: now,
       tokenVersion: 1,
     };
 
-    authStore.schoolAdmins.unshift(record);
-    saveAuthStore(authStore);
-
-    return res.status(201).json({
-      account: sanitizeSchoolAdmin(record),
-      generatedPassword: finalPassword,
-    });
+    try {
+      if (isSupabaseConfigured()) {
+        await dbCreateSchoolAdmin(record);
+      } else {
+        authStore.schoolAdmins.unshift(record);
+        saveAuthStore(authStore);
+      }
+      return res.status(201).json({
+        account: sanitizeSchoolAdmin(record),
+        generatedPassword: finalPassword,
+      });
+    } catch (err) {
+      return res.status(500).json({ error: err instanceof Error ? err.message : 'Could not create school account.' });
+    }
   });
 
   // Super Admin: Reset a school admin password & revoke old sessions
-  app.post('/api/super-admin/schools/:id/reset-password', requireSuperAdmin, (req, res) => {
-    const account = authStore.schoolAdmins.find((a) => a.id === req.params.id);
-    if (!account) {
-      return res.status(404).json({ error: 'School account not found.' });
-    }
+  app.post('/api/super-admin/schools/:id/reset-password', requireSuperAdmin, async (req, res) => {
     const providedPass = typeof req.body?.password === 'string' ? req.body.password.trim() : '';
     if (providedPass && providedPass.length < 8) {
       return res.status(400).json({ error: 'Custom password must be at least 8 characters.' });
     }
     const newPassword = providedPass || generateReadablePassword();
     const { salt, hash } = hashPassword(newPassword);
-    account.salt = salt;
-    account.hash = hash;
-    account.tokenVersion += 1;
-    account.updatedAt = new Date().toISOString();
-    saveAuthStore(authStore);
+    const now = new Date().toISOString();
 
-    return res.json({
-      account: sanitizeSchoolAdmin(account),
-      generatedPassword: newPassword,
-    });
+    try {
+      if (isRosefulDemoId(req.params.id)) {
+        const localAcc = authStore.schoolAdmins.find((a) => a.id === req.params.id);
+        if (!localAcc) return res.status(404).json({ error: 'Demo account is managed via ROSEFUL_DEMO_PASSWORD.' });
+        localAcc.salt = salt;
+        localAcc.hash = hash;
+        localAcc.tokenVersion += 1;
+        localAcc.updatedAt = now;
+        saveAuthStore(authStore);
+        return res.json({ account: sanitizeSchoolAdmin(localAcc), generatedPassword: newPassword });
+      }
+      if (isSupabaseConfigured()) {
+        const existing = await dbGetSchoolAdminById(req.params.id);
+        if (!existing) return res.status(404).json({ error: 'School account not found.' });
+        const updated = await dbUpdateSchoolAdmin(req.params.id, {
+          passwordSalt: salt,
+          passwordHash: hash,
+          tokenVersion: existing.tokenVersion + 1,
+          updatedAt: now,
+        });
+        if (!updated) return res.status(404).json({ error: 'School account not found.' });
+        return res.json({ account: sanitizeSchoolAdmin(updated), generatedPassword: newPassword });
+      }
+      const account = authStore.schoolAdmins.find((a) => a.id === req.params.id);
+      if (!account) return res.status(404).json({ error: 'School account not found.' });
+      account.salt = salt;
+      account.hash = hash;
+      account.tokenVersion += 1;
+      account.updatedAt = now;
+      saveAuthStore(authStore);
+      return res.json({ account: sanitizeSchoolAdmin(account), generatedPassword: newPassword });
+    } catch (err) {
+      return res.status(500).json({ error: err instanceof Error ? err.message : 'Could not reset password.' });
+    }
   });
 
   // Super Admin: Suspend or reactivate a school admin account
-  app.patch('/api/super-admin/schools/:id', requireSuperAdmin, (req, res) => {
-    const account = authStore.schoolAdmins.find((a) => a.id === req.params.id);
-    if (!account) {
-      return res.status(404).json({ error: 'School account not found.' });
-    }
+  app.patch('/api/super-admin/schools/:id', requireSuperAdmin, async (req, res) => {
     const schema = z.object({
       status: z.enum(['active', 'suspended']),
     });
@@ -616,31 +877,133 @@ async function startServer() {
     if (!parsed.success) {
       return res.status(400).json({ error: 'Invalid status value.' });
     }
-    account.status = parsed.data.status;
-    if (account.status === 'suspended') {
-      account.tokenVersion += 1;
-    }
-    account.updatedAt = new Date().toISOString();
-    saveAuthStore(authStore);
+    const now = new Date().toISOString();
 
-    return res.json({ account: sanitizeSchoolAdmin(account) });
+    try {
+      if (isRosefulDemoId(req.params.id)) {
+        const localAcc = authStore.schoolAdmins.find((a) => a.id === req.params.id);
+        if (!localAcc) return res.status(404).json({ error: 'School account not found.' });
+        localAcc.status = parsed.data.status;
+        if (localAcc.status === 'suspended') localAcc.tokenVersion += 1;
+        localAcc.updatedAt = now;
+        saveAuthStore(authStore);
+        return res.json({ account: sanitizeSchoolAdmin(localAcc) });
+      }
+      if (isSupabaseConfigured()) {
+        const existing = await dbGetSchoolAdminById(req.params.id);
+        if (!existing) return res.status(404).json({ error: 'School account not found.' });
+        const updated = await dbUpdateSchoolAdmin(req.params.id, {
+          status: parsed.data.status,
+          tokenVersion: parsed.data.status === 'suspended' ? existing.tokenVersion + 1 : existing.tokenVersion,
+          updatedAt: now,
+        });
+        if (!updated) return res.status(404).json({ error: 'School account not found.' });
+        return res.json({ account: sanitizeSchoolAdmin(updated) });
+      }
+      const account = authStore.schoolAdmins.find((a) => a.id === req.params.id);
+      if (!account) return res.status(404).json({ error: 'School account not found.' });
+      account.status = parsed.data.status;
+      if (account.status === 'suspended') account.tokenVersion += 1;
+      account.updatedAt = now;
+      saveAuthStore(authStore);
+      return res.json({ account: sanitizeSchoolAdmin(account) });
+    } catch (err) {
+      return res.status(500).json({ error: err instanceof Error ? err.message : 'Could not update school status.' });
+    }
   });
 
   // Super Admin: Delete a school admin account
-  app.delete('/api/super-admin/schools/:id', requireSuperAdmin, (req, res) => {
-    const idx = authStore.schoolAdmins.findIndex((a) => a.id === req.params.id);
-    if (idx === -1) {
-      return res.status(404).json({ error: 'School account not found.' });
+  app.delete('/api/super-admin/schools/:id', requireSuperAdmin, async (req, res) => {
+    try {
+      if (isRosefulDemoId(req.params.id)) {
+        return res.status(400).json({ error: 'The Roseful Academy demo school cannot be deleted.' });
+      }
+      if (isSupabaseConfigured()) {
+        const deleted = await dbDeleteSchoolAdmin(req.params.id);
+        if (!deleted) return res.status(404).json({ error: 'School account not found.' });
+        publicPortalSchools.delete(req.params.id);
+        return res.json({ ok: true });
+      }
+      const idx = authStore.schoolAdmins.findIndex((a) => a.id === req.params.id);
+      if (idx === -1) return res.status(404).json({ error: 'School account not found.' });
+      authStore.schoolAdmins.splice(idx, 1);
+      saveAuthStore(authStore);
+      return res.json({ ok: true });
+    } catch (err) {
+      return res.status(500).json({ error: err instanceof Error ? err.message : 'Could not delete school account.' });
     }
-    authStore.schoolAdmins.splice(idx, 1);
-    saveAuthStore(authStore);
-    return res.json({ ok: true });
+  });
+
+  // Tenant-scoped Supabase Storage upload (scanned score sheets, school logos, exported PDFs)
+  app.post('/api/storage/upload', requireAdmin, async (req, res) => {
+    if (!isSupabaseConfigured()) {
+      return res.status(503).json({
+        code: 'NOT_CONNECTED',
+        error: 'Supabase Storage is not connected yet. Configure SUPABASE_URL and SUPABASE_SECRET_KEY.',
+      });
+    }
+    const schema = z.object({
+      folder: z.enum(['score-sheets', 'logos', 'pdfs', 'exports']).default('score-sheets'),
+      fileName: z.string().trim().min(1).max(120),
+      contentType: z.enum(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']),
+      dataBase64: z.string().min(8),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid upload payload.' });
+    }
+    const adminUser = (req as express.Request & {
+      adminUser?: { email: string; role: string; schoolAdminId?: string };
+    }).adminUser;
+    const schoolId = adminUser?.schoolAdminId || (adminUser?.role === 'super_admin' ? 'super_admin_demo' : 'school');
+    try {
+      const cleanBase64 = parsed.data.dataBase64.replace(/^data:[^;]+;base64,/, '');
+      const bytes = Buffer.from(cleanBase64, 'base64');
+      const result = await uploadFileToSupabaseStorage({
+        schoolId,
+        folder: parsed.data.folder,
+        fileName: parsed.data.fileName,
+        contentType: parsed.data.contentType,
+        bytes,
+      });
+      return res.status(201).json({ ok: true, ...result });
+    } catch (err) {
+      return res.status(500).json({ error: err instanceof Error ? err.message : 'Upload failed.' });
+    }
+  });
+
+  // Tenant-scoped private download URL generator
+  app.post('/api/storage/signed-url', requireAdmin, async (req, res) => {
+    if (!isSupabaseConfigured()) {
+      return res.status(503).json({ code: 'NOT_CONNECTED', error: 'Supabase Storage is not connected yet.' });
+    }
+    const schema = z.object({
+      path: z.string().trim().min(3).max(260),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Invalid storage path.' });
+    }
+    const adminUser = (req as express.Request & {
+      adminUser?: { email: string; role: string; schoolAdminId?: string };
+    }).adminUser;
+    if (adminUser?.role === 'school_admin' && adminUser.schoolAdminId) {
+      if (!parsed.data.path.startsWith(`${adminUser.schoolAdminId}/`)) {
+        return res.status(403).json({ error: 'Cannot access files belonging to another school.' });
+      }
+    }
+    try {
+      const signedUrl = await createSignedStorageUrl(parsed.data.path, 3600);
+      return res.json({ signedUrl, expiresIn: 3600 });
+    } catch (err) {
+      return res.status(500).json({ error: err instanceof Error ? err.message : 'Could not create link.' });
+    }
   });
 
   // Provider configuration status (honest, never simulated; envVar names restricted to super_admin)
-  app.get('/api/providers/status', (req, res) => {
+  app.get('/api/providers/status', async (req, res) => {
     const token = extractBearerToken(req);
-    const session = token ? verifySessionToken(token) : null;
+    const session = token ? await verifySessionTokenAsync(token) : null;
     res.json({
       providers: getProviderStatuses(session?.role === 'super_admin'),
       timezone: 'Africa/Lagos',
@@ -1238,8 +1601,8 @@ async function startServer() {
     }
   });
 
-  // Persistent School Workspace Database (results, timetables, fees, attendance, chat history)
-  app.get('/api/workspace', requireAdmin, (req, res) => {
+  // Persistent School Workspace Database (Supabase for client schools, local/demo for Roseful Academy)
+  app.get('/api/workspace', requireAdmin, async (req, res) => {
     const adminUser = (req as express.Request & {
       adminUser?: { email: string; role: string; schoolAdminId?: string };
     }).adminUser;
@@ -1247,14 +1610,14 @@ async function startServer() {
       adminUser?.role === 'school_admin'
         ? adminUser.schoolAdminId || adminUser.email
         : 'super_admin_demo';
-    const saved = loadWorkspaceFromDisk(key);
+    const saved = await loadPersistedWorkspace(key);
     if (!saved) {
       return res.json({ exists: false, workspace: null });
     }
     return res.json({ exists: true, workspace: saved });
   });
 
-  app.put('/api/workspace', requireAdmin, (req, res) => {
+  app.put('/api/workspace', requireAdmin, async (req, res) => {
     const adminUser = (req as express.Request & {
       adminUser?: { email: string; role: string; schoolAdminId?: string };
     }).adminUser;
@@ -1267,11 +1630,12 @@ async function startServer() {
         ? adminUser.schoolAdminId || adminUser.email
         : 'super_admin_demo';
     try {
-      saveWorkspaceToDisk(key, ws);
-      if (ws.school.id && ws.school.id !== 'clasra-neutral') {
-        publicPortalSchools.set(ws.school.id, ws);
-      }
-      return res.json({ ok: true, savedAt: new Date().toISOString() });
+      await persistWorkspace(key, ws);
+      return res.json({
+        ok: true,
+        savedAt: new Date().toISOString(),
+        storage: isRosefulDemoId(key) ? 'demo' : isSupabaseConfigured() ? 'supabase' : 'local',
+      });
     } catch (err) {
       return res.status(500).json({
         error: err instanceof Error ? err.message : 'Could not persist workspace.',
@@ -1544,7 +1908,7 @@ async function startServer() {
   });
 
   // Admin-authenticated sync so edits/publications appear immediately on the public Result Portal
-  app.post('/api/public/results/sync', requireAdmin, (req, res) => {
+  app.post('/api/public/results/sync', requireAdmin, async (req, res) => {
     const adminUser = (req as express.Request & {
       adminUser?: { email: string; role: string; schoolAdminId?: string };
     }).adminUser;
@@ -1560,16 +1924,23 @@ async function startServer() {
       return res.status(403).json({ error: 'Cannot sync records for a different school.' });
     }
     publicPortalSchools.set(ws.school.id, ws);
+    if (isSupabaseConfigured() && !isRosefulDemoId(ws.school.id)) {
+      const key =
+        adminUser?.role === 'school_admin'
+          ? adminUser.schoolAdminId || adminUser.email
+          : 'super_admin_demo';
+      await dbSyncPublicPortalWorkspace(key, ws).catch(() => {});
+    }
     return res.json({ ok: true, schoolId: ws.school.id, reportCards: ws.reportCards.length });
   });
 
   // Public Result Portal: verify any report card code without authentication
-  app.get('/api/public/results/verify', (req, res) => {
+  app.get('/api/public/results/verify', async (req, res) => {
     const rawCode = String(req.query.code || '').trim().toUpperCase();
     if (!rawCode || rawCode.length < 4 || rawCode.length > 64) {
       return res.status(400).json({ error: 'Enter a valid verification code.' });
     }
-    const match = findReportCardByCode(rawCode);
+    const match = await findReportCardByCodeAsync(rawCode);
     if (!match) {
       return res.json({ found: false, verificationCode: rawCode });
     }
@@ -1598,7 +1969,7 @@ async function startServer() {
   });
 
   // Public Result Portal: secure student result request (admission number + 6-digit PIN)
-  app.post('/api/public/results/lookup', (req, res) => {
+  app.post('/api/public/results/lookup', async (req, res) => {
     const schema = z.object({
       admissionNumber: z.string().trim().min(3).max(40),
       pin: z.string().trim().min(4).max(12),
@@ -1620,7 +1991,7 @@ async function startServer() {
       });
     }
 
-    const found = findStudentAcrossPortal(admNorm);
+    const found = await findStudentAcrossPortalAsync(admNorm);
     const pinValid =
       found &&
       isValidSixDigitCode(parsed.data.pin, found.ws.school.resultPinLength || 6) &&
@@ -1727,7 +2098,7 @@ async function startServer() {
       return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid payment request.' });
     }
 
-    const found = findStudentAcrossPortal(parsed.data.admissionNumber.toUpperCase());
+    const found = await findStudentAcrossPortalAsync(parsed.data.admissionNumber.toUpperCase());
     if (!found) {
       return res.status(404).json({ error: 'Student admission number not found.' });
     }
@@ -1939,7 +2310,7 @@ async function startServer() {
       adminUser?.role === 'school_admin'
         ? adminUser.schoolAdminId || adminUser.email
         : 'super_admin_demo';
-    const diskWs = loadWorkspaceFromDisk(key);
+    const diskWs = await loadPersistedWorkspace(key);
     const snapshot = parsed.data.workspaceSnapshot || (diskWs ? {
       school: { name: diskWs.school.name, code: diskWs.school.code },
       studentsCount: diskWs.students.length,
@@ -1982,7 +2353,14 @@ async function startServer() {
     }
   });
 
-  // Mount Vite in dev or static dist in production
+  cachedExpressApp = app;
+  return app;
+}
+
+async function startServer() {
+  const app = await getExpressApp();
+
+  // Mount Vite in dev or static dist in production (skip on Vercel; vercel.json serves dist/)
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -2001,11 +2379,15 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Clasra server running on http://localhost:${PORT}`);
+    console.log(
+      `Clasra server running on http://localhost:${PORT} (storage: ${isSupabaseConfigured() ? 'Supabase + isolated Roseful demo' : 'local .clasra-data'})`
+    );
   });
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start Clasra server:', err);
-  process.exit(1);
-});
+if (!isVercel) {
+  startServer().catch((err) => {
+    console.error('Failed to start Clasra server:', err);
+    process.exit(1);
+  });
+}
