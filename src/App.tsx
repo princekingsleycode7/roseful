@@ -37,6 +37,7 @@ import { formatNaira } from './domain/money';
 import { applyPaymentIdempotent, buildReversingLedgerEntry } from './domain/fees';
 import { canTransitionSheetStatus } from './domain/assessment';
 import { resolveGrade } from './domain/grading';
+import { generateParentPin } from './domain/access';
 import {
   AccessRule,
   AiChatMessage,
@@ -782,6 +783,39 @@ function ClasraApp() {
                 onOpenVerify={(code) => navigatePath(`/verify?code=${encodeURIComponent(code)}`)}
                 onOpenResultsTab={() => setTab('results')}
                 onOpenFeesTab={() => setTab('fees')}
+                onUpdateParentPin={(studentId, newPin, applyToSiblings) => {
+                  const cleanPin = newPin.trim();
+                  if (!cleanPin) return;
+                  mutateState(
+                    (prev) => {
+                      const target = prev.students.find((s) => s.id === studentId);
+                      if (!target) return prev;
+                      const targetGuardian = prev.guardians.find((g) => g.id === target.guardianId);
+                      const normPhone = (targetGuardian?.phone || '').replace(/\D/g, '');
+                      const siblingGuardianIds = new Set<string>([target.guardianId]);
+                      if (applyToSiblings && normPhone.length >= 7) {
+                        for (const g of prev.guardians) {
+                          if ((g.phone || '').replace(/\D/g, '') === normPhone) {
+                            siblingGuardianIds.add(g.id);
+                          }
+                        }
+                      }
+                      return {
+                        ...prev,
+                        students: prev.students.map((s) =>
+                          s.id === studentId || (applyToSiblings && siblingGuardianIds.has(s.guardianId))
+                            ? { ...s, pinHash: cleanPin }
+                            : s
+                        ),
+                      };
+                    },
+                    {
+                      action: 'student.pin_updated',
+                      entityType: 'student',
+                      summary: `Updated Parent Result PIN${applyToSiblings ? ' (synced with siblings)' : ''}`,
+                    }
+                  );
+                }}
                 onAddStudent={(student: Student, guardian: Guardian) =>
                   mutateState(
                     (prev) => ({
@@ -824,7 +858,7 @@ function ClasraApp() {
                           guardianId: gid,
                           admittedOn: new Date().toISOString().slice(0, 10),
                           subjectIds: prev.subjects.slice(0, 3).map((s) => s.id),
-                          pinHash: String(Math.floor(100000 + Math.random() * 899999)),
+                          pinHash: generateParentPin(prev.school.resultPinLength || 6),
                         });
                       });
                       return {
@@ -987,6 +1021,85 @@ function ClasraApp() {
                   mutateState((prev) => ({ ...prev, accessAttempts: [attempt, ...prev.accessAttempts].slice(0, 100) }))
                 }
                 onOpenPublicPortal={() => navigatePath('/verify')}
+                onUpdateParentPin={(studentId, newPin, applyToSiblings) => {
+                  const cleanPin = newPin.trim();
+                  if (!cleanPin) return;
+                  mutateState(
+                    (prev) => {
+                      const target = prev.students.find((s) => s.id === studentId);
+                      if (!target) return prev;
+                      const targetGuardian = prev.guardians.find((g) => g.id === target.guardianId);
+                      const normPhone = (targetGuardian?.phone || '').replace(/\D/g, '');
+                      const siblingGuardianIds = new Set<string>([target.guardianId]);
+                      if (applyToSiblings && normPhone.length >= 7) {
+                        for (const g of prev.guardians) {
+                          if ((g.phone || '').replace(/\D/g, '') === normPhone) {
+                            siblingGuardianIds.add(g.id);
+                          }
+                        }
+                      }
+                      return {
+                        ...prev,
+                        students: prev.students.map((s) =>
+                          s.id === studentId || (applyToSiblings && siblingGuardianIds.has(s.guardianId))
+                            ? { ...s, pinHash: cleanPin }
+                            : s
+                        ),
+                      };
+                    },
+                    {
+                      action: 'student.pin_updated',
+                      entityType: 'student',
+                      summary: `Updated Parent Result PIN${applyToSiblings ? ' (synced with siblings)' : ''}`,
+                    }
+                  );
+                }}
+                onBulkGeneratePins={(scope, classId) => {
+                  mutateState(
+                    (prev) => {
+                      const pinLen = prev.school.resultPinLength || 6;
+                      const guardianById = new Map(prev.guardians.map((g) => [g.id, g]));
+                      const pinByHousehold = new Map<string, string>();
+                      let updatedCount = 0;
+
+                      const nextStudents = prev.students.map((st) => {
+                        if (classId && st.classId !== classId) return st;
+                        if (scope === 'missing' && st.pinHash && st.pinHash.trim().length > 0) {
+                          return st;
+                        }
+                        const g = guardianById.get(st.guardianId);
+                        const normPhone = (g?.phone || '').replace(/\D/g, '');
+                        const householdKey = normPhone.length >= 7 ? `phone:${normPhone}` : `gid:${st.guardianId || st.id}`;
+                        let pin = pinByHousehold.get(householdKey);
+                        if (!pin) {
+                          if (scope === 'missing') {
+                            const existingSibling = prev.students.find((sib) => {
+                              if (!sib.pinHash) return false;
+                              const sg = guardianById.get(sib.guardianId);
+                              const sgPhone = (sg?.phone || '').replace(/\D/g, '');
+                              const sibKey = sgPhone.length >= 7 ? `phone:${sgPhone}` : `gid:${sib.guardianId || sib.id}`;
+                              return sibKey === householdKey;
+                            });
+                            pin = existingSibling?.pinHash || generateParentPin(pinLen);
+                          } else {
+                            pin = generateParentPin(pinLen);
+                          }
+                          pinByHousehold.set(householdKey, pin);
+                        }
+                        updatedCount += 1;
+                        return { ...st, pinHash: pin };
+                      });
+
+                      if (updatedCount === 0) return prev;
+                      return { ...prev, students: nextStudents };
+                    },
+                    {
+                      action: 'students.pins_generated',
+                      entityType: 'student',
+                      summary: `Generated Parent Result PINs (${scope === 'missing' ? 'missing only' : 'all'})`,
+                    }
+                  );
+                }}
               />
             )}
 

@@ -98,3 +98,106 @@ export function evaluateResultAccess(params: {
     amountDueKobo: rule.priceKobo,
   };
 }
+
+/**
+ * Generates a cryptographically random numeric Parent Result PIN (default 6 digits).
+ * Works in both browser and Node 22 via Web Crypto API.
+ */
+export function generateParentPin(length = DEFAULT_PIN_LENGTH): string {
+  const digits = Math.max(4, Math.min(12, Math.floor(length)));
+  const max = 10 ** digits;
+  const min = 10 ** (digits - 1);
+  const span = max - min;
+  const buf = new Uint32Array(1);
+  if (typeof globalThis.crypto?.getRandomValues === 'function') {
+    globalThis.crypto.getRandomValues(buf);
+    return String(min + (buf[0] % span));
+  }
+  return String(min + (Date.now() % span));
+}
+
+export function normalizeLookupText(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function normalizeClassKey(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+/**
+ * Matches a student by full/partial name tokens (order-independent) and class label.
+ * e.g. "Yusuf Adebayo" + "JSS 1" matches Student { surname: "Adebayo", firstName: "Yusuf", class: "JSS1" }.
+ */
+export function matchesStudentByNameAndClass(
+  student: Student,
+  studentNameInput: string,
+  classNameInput: string,
+  resolvedClassName?: string
+): boolean {
+  const inputClassKey = normalizeClassKey(classNameInput);
+  if (!inputClassKey) return false;
+
+  const studentClassKeys = [
+    normalizeClassKey(resolvedClassName || ''),
+    normalizeClassKey(student.classId || ''),
+    normalizeClassKey(`${resolvedClassName || ''}${student.armName || ''}`),
+  ].filter(Boolean);
+
+  if (!studentClassKeys.includes(inputClassKey)) {
+    return false;
+  }
+
+  const queryTokens = normalizeLookupText(studentNameInput)
+    .split(' ')
+    .filter((t) => t.length > 0);
+  if (queryTokens.length === 0) return false;
+
+  const studentNameNorm = normalizeLookupText(
+    [student.surname, student.firstName, student.middleName].filter(Boolean).join(' ')
+  );
+  const studentTokens = studentNameNorm.split(' ').filter(Boolean);
+
+  return queryTokens.every((qt) =>
+    studentTokens.some((st) => st === qt || (qt.length >= 2 && st.startsWith(qt)))
+  );
+}
+
+/**
+ * Formats an ISO timestamp cleanly in Africa/Lagos timezone (WAT, UTC+1).
+ */
+export function formatLagosDateTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  try {
+    return new Intl.DateTimeFormat('en-NG', {
+      timeZone: 'Africa/Lagos',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(d);
+  } catch {
+    return toLagosDateString(d);
+  }
+}
+
+export function formatLagosShortDate(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  try {
+    return new Intl.DateTimeFormat('en-NG', {
+      timeZone: 'Africa/Lagos',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    }).format(d);
+  } catch {
+    return toLagosDateString(d);
+  }
+}
+

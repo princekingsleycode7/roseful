@@ -19,9 +19,11 @@ import {
   DEFAULT_OTP_EXPIRY_MINUTES,
   DEFAULT_PIN_LENGTH,
   evaluateResultAccess,
+  generateParentPin,
   isLookupLockedOut,
   isOtpExpired,
   isValidSixDigitCode,
+  matchesStudentByNameAndClass,
   toLagosDateString,
 } from './access';
 import {
@@ -456,4 +458,37 @@ test('paid parents get no reminder, duplicates blocked, daytime Lagos enforced',
   const msg = renderTemplate('Dear {{name}}, balance is {{balance}}', { name: 'Mrs Adeola', balance: '₦50,000' });
   await fakeNotify.send({ channel: NotificationChannel.WHATSAPP, recipient: guardian.phone, dedupeKey: 'k1', body: msg });
   assert.equal(fakeNotify.sent.length, 1);
+});
+
+test('generateParentPin creates 6-digit PINs and name+class matching handles order and spacing', () => {
+  for (let i = 0; i < 20; i++) {
+    const pin = generateParentPin();
+    assert.equal(isValidSixDigitCode(pin), true);
+  }
+  assert.equal(isValidSixDigitCode(generateParentPin(4), 4), true);
+
+  const student = {
+    id: 'st-9',
+    schoolId: 'sc-1',
+    admissionNumber: 'RFA/2026/009',
+    surname: 'Adebayo',
+    firstName: 'Yusuf',
+    middleName: 'Oluwaseun',
+    gender: 'M' as const,
+    dob: '2011-05-12',
+    classId: 'c-jss1',
+    armName: 'A',
+    track: Track.JUNIOR,
+    status: 'active' as const,
+    guardianId: 'g-9',
+    admittedOn: '2025-09-01',
+    subjectIds: [],
+  };
+
+  assert.equal(matchesStudentByNameAndClass(student, 'Yusuf Adebayo', 'JSS 1', 'JSS1'), true);
+  assert.equal(matchesStudentByNameAndClass(student, 'Adebayo, Yusuf', 'jss1', 'JSS1'), true);
+  assert.equal(matchesStudentByNameAndClass(student, 'Adebayo Yu', 'JSS1 A', 'JSS1'), true);
+  assert.equal(matchesStudentByNameAndClass(student, 'Yusuf Adebayo', 'JSS2', 'JSS1'), false);
+  assert.equal(matchesStudentByNameAndClass(student, 'Chidi Okafor', 'JSS1', 'JSS1'), false);
+  assert.equal(matchesStudentByNameAndClass(student, '   ', 'JSS1', 'JSS1'), false);
 });

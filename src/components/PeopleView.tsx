@@ -8,14 +8,20 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  Copy,
   ExternalLink,
+  Eye,
+  EyeOff,
   FileCheck2,
+  KeyRound,
+  RefreshCw,
   ShieldAlert,
   Upload,
   UserPlus,
   Wallet,
 } from 'lucide-react';
 import { ImportRowError, ParsedStudentImportRow, validateStudentImportRows } from '../domain/importParser';
+import { formatLagosDateTime, formatLagosShortDate, generateParentPin } from '../domain/access';
 import { formatOrdinal } from '../domain/grading';
 import { formatNaira } from '../domain/money';
 import { AppRole, Guardian, HealthNote, Student, Track, WorkspaceState } from '../domain/types';
@@ -31,6 +37,7 @@ interface PeopleViewProps {
   onAddStudent: (student: Student, guardian: Guardian) => void;
   onCommitImport: (rows: ParsedStudentImportRow[]) => void;
   onAddHealthNote: (studentId: string, category: 'health' | 'discipline', note: string) => void;
+  onUpdateParentPin?: (studentId: string, newPin: string, applyToSiblings: boolean) => void;
 }
 
 const SAMPLE_CSV = `admission_number,surname,first_name,gender,class,arm,track,guardian_name,guardian_phone,guardian_email
@@ -48,6 +55,7 @@ export const PeopleView: React.FC<PeopleViewProps> = ({
   onAddStudent,
   onCommitImport,
   onAddHealthNote,
+  onUpdateParentPin,
 }) => {
   const [subTab, setSubTab] = useState<'students' | 'import' | 'staff' | 'restricted'>('students');
   const [search, setSearch] = useState('');
@@ -56,6 +64,10 @@ export const PeopleView: React.FC<PeopleViewProps> = ({
   const [expandedCardId, setExpandedCardId] = useState<string | null>(null);
   const [inlineNoteCategory, setInlineNoteCategory] = useState<'health' | 'discipline'>('health');
   const [inlineNoteText, setInlineNoteText] = useState('');
+  const [revealParentPin, setRevealParentPin] = useState(false);
+  const [copiedPinFeedback, setCopiedPinFeedback] = useState<'pin' | 'share' | null>(null);
+  const canManagePins =
+    role === AppRole.OWNER || role === AppRole.PRINCIPAL || role === AppRole.ADMIN_OFFICER;
 
   useEffect(() => {
     if (initialStudentId) {
@@ -167,7 +179,7 @@ export const PeopleView: React.FC<PeopleViewProps> = ({
       guardianId: gId,
       admittedOn: new Date().toISOString().slice(0, 10),
       subjectIds: state.subjects.slice(0, 3).map((s) => s.id),
-      pinHash: String(Math.floor(100000 + Math.random() * 899999)),
+      pinHash: generateParentPin(state.school.resultPinLength || 6),
     };
     onAddStudent(student, guardian);
     setSurname('');
@@ -534,7 +546,7 @@ export const PeopleView: React.FC<PeopleViewProps> = ({
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <Wallet className="w-4 h-4 text-[#0f1117]" />
-                    <h3 className="text-sm font-bold text-[#0f1117]">Fees &amp; Payments</h3>
+                    <h3 className="text-sm font-bold text-[#0f1117]">Fees &amp; Payment History</h3>
                   </div>
                   {onOpenFeesTab && (
                     <button
@@ -547,23 +559,49 @@ export const PeopleView: React.FC<PeopleViewProps> = ({
                   )}
                 </div>
 
+                {/* Clear Owing / Paid Status Banner */}
+                {studentInvoices.length > 0 && (
+                  <div
+                    className={`rounded-2xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs font-semibold ${
+                      totalBalanceKobo <= 0
+                        ? 'bg-[var(--clasra-mint)] text-[#1c6b3a]'
+                        : totalPaidKobo > 0
+                          ? 'bg-[var(--clasra-butter)] text-[#6b5614]'
+                          : 'bg-[#fef2f0] text-[#b83220]'
+                    }`}
+                  >
+                    <span>
+                      {totalBalanceKobo <= 0
+                        ? 'Paid in full — no balance owing'
+                        : totalPaidKobo > 0
+                          ? 'Part payment made — balance still owing'
+                          : 'Currently owing — no payment recorded yet'}
+                    </span>
+                    <span className="font-mono-num font-bold">
+                      {totalBalanceKobo <= 0 ? '₦0 due' : `${formatNaira(totalBalanceKobo, { showKobo: false })} due`}
+                    </span>
+                  </div>
+                )}
+
                 <div className="grid grid-cols-3 gap-2 text-center">
                   <div className="rounded-xl bg-[var(--clasra-sky)] p-2.5">
-                    <div className="text-[10px] text-[#4f5d75]">Billed</div>
+                    <div className="text-[10px] text-[#4f5d75]">Total Billed</div>
                     <div className="text-xs font-mono-num font-bold text-[#0f1117] mt-0.5">
                       {formatNaira(totalBilledKobo, { showKobo: false })}
                     </div>
                   </div>
                   <div className="rounded-xl bg-[var(--clasra-mint)] p-2.5">
-                    <div className="text-[10px] text-[#235c37]">Paid</div>
+                    <div className="text-[10px] text-[#235c37]">Total Paid</div>
                     <div className="text-xs font-mono-num font-bold text-[#1c6b3a] mt-0.5">
                       {formatNaira(totalPaidKobo, { showKobo: false })}
                     </div>
                   </div>
-                  <div className="rounded-xl bg-[var(--clasra-butter)] p-2.5">
-                    <div className="text-[10px] text-[#6b5614]">Balance</div>
-                    <div className="text-xs font-mono-num font-bold text-[#0f1117] mt-0.5">
-                      {formatNaira(totalBalanceKobo, { showKobo: false })}
+                  <div className={`rounded-xl p-2.5 ${totalBalanceKobo > 0 ? 'bg-[#fef2f0]' : 'bg-[var(--clasra-butter)]'}`}>
+                    <div className={`text-[10px] ${totalBalanceKobo > 0 ? 'text-[#8f2416]' : 'text-[#6b5614]'}`}>
+                      Currently Owing
+                    </div>
+                    <div className={`text-xs font-mono-num font-bold mt-0.5 ${totalBalanceKobo > 0 ? 'text-[#b83220]' : 'text-[#1c6b3a]'}`}>
+                      {totalBalanceKobo <= 0 ? '₦0' : formatNaira(totalBalanceKobo, { showKobo: false })}
                     </div>
                   </div>
                 </div>
@@ -583,11 +621,11 @@ export const PeopleView: React.FC<PeopleViewProps> = ({
                             <div className="text-[11px] text-[#8a909b]">Due {inv.dueDate}</div>
                           </div>
                           <div className="text-right shrink-0">
-                            <div className="font-mono-num font-bold text-[#141517]">
-                              {formatNaira(inv.balanceKobo, { showKobo: false })} due
+                            <div className={`font-mono-num font-bold ${inv.balanceKobo <= 0 ? 'text-[#1c6b3a]' : 'text-[#b83220]'}`}>
+                              {inv.balanceKobo <= 0 ? 'Paid' : `${formatNaira(inv.balanceKobo, { showKobo: false })} owing`}
                             </div>
-                            <div className={`text-[10px] font-semibold capitalize ${inv.status === 'paid' ? 'text-[#1c6b3a]' : 'text-[#8c5d12]'}`}>
-                              {inv.status}
+                            <div className="text-[10px] text-[#8a909b] font-mono-num">
+                              Paid {formatNaira(inv.paidKobo, { showKobo: false })} / {formatNaira(inv.totalKobo, { showKobo: false })}
                             </div>
                           </div>
                         </div>
@@ -596,22 +634,54 @@ export const PeopleView: React.FC<PeopleViewProps> = ({
                   </div>
                 )}
 
-                {studentPayments.length > 0 && (
-                  <div className="pt-1 border-t border-[#f2f4f7] space-y-1">
-                    <div className="text-[11px] font-semibold text-[#8a909b]">Recent Payments</div>
-                    {studentPayments.slice(0, 3).map((p) => (
-                      <div key={p.id} className="flex items-center justify-between text-[11px] text-[#4b515c]">
-                        <span className="font-mono-num truncate">{p.providerReference} · {p.method}</span>
-                        <span className="font-mono-num font-semibold text-[#1c6b3a] shrink-0">
-                          {formatNaira(p.amountKobo, { showKobo: false })}
-                        </span>
-                      </div>
-                    ))}
+                <div className="pt-2 border-t border-[#f2f4f7] space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold text-[#4b515c]">
+                      Payment History ({studentPayments.length})
+                    </span>
+                    {studentPayments[0] && (
+                      <span className="text-[10px] text-[#8a909b]">
+                        Last paid {formatLagosShortDate(studentPayments[0].createdAt)}
+                      </span>
+                    )}
                   </div>
-                )}
+                  {studentPayments.length === 0 ? (
+                    <p className="text-[11px] text-[#8a909b]">No payments recorded yet.</p>
+                  ) : (
+                    <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1">
+                      {studentPayments.map((p) => (
+                        <div
+                          key={p.id}
+                          className="rounded-xl bg-[#f8f9fc] px-3 py-2 flex items-start justify-between gap-2 text-[11px]"
+                        >
+                          <div className="min-w-0">
+                            <div className="font-semibold text-[#141517]">
+                              {formatLagosDateTime(p.createdAt)}
+                            </div>
+                            <div className="text-[#666b75] font-mono-num truncate">
+                              {p.method.replace('_', ' ')} · {p.providerReference}
+                              {p.receiptNumber ? ` · ${p.receiptNumber}` : ''}
+                            </div>
+                            {p.recordedBy && (
+                              <div className="text-[10px] text-[#8a909b]">Recorded by {p.recordedBy}</div>
+                            )}
+                          </div>
+                          <div className="text-right shrink-0">
+                            <div className={`font-mono-num font-bold ${p.status === 'reversed' ? 'text-[#8a909b] line-through' : 'text-[#1c6b3a]'}`}>
+                              {formatNaira(p.amountKobo, { showKobo: false })}
+                            </div>
+                            {p.status === 'reversed' && (
+                              <div className="text-[10px] text-[#b83220] font-semibold">Reversed</div>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </section>
 
-              {/* Attendance & Guardian Summary */}
+              {/* Attendance, Guardian & Parent Result PIN */}
               <div className="space-y-4">
                 <section className="clasra-subcard rounded-[22px] p-4 space-y-2.5">
                   <div className="flex items-center justify-between">
@@ -645,6 +715,78 @@ export const PeopleView: React.FC<PeopleViewProps> = ({
                       </div>
                     </div>
                   )}
+                </section>
+
+                {/* Parent Result PIN Card */}
+                <section className="clasra-subcard rounded-[22px] border-[#ddd4f9] bg-[#faf8ff] p-4 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <KeyRound className="w-4 h-4 text-[#312266]" />
+                      <h3 className="text-sm font-bold text-[#0f1117]">Parent Result PIN</h3>
+                    </div>
+                    {canManagePins && onUpdateParentPin && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const freshPin = generateParentPin(state.school.resultPinLength || 6);
+                          onUpdateParentPin(selectedStudent.id, freshPin, true);
+                          setRevealParentPin(true);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-full bg-white border border-[#d6cef2] px-2.5 py-1 text-[11px] font-semibold text-[#312266] hover:border-[#312266]"
+                      >
+                        <RefreshCw className="w-3 h-3" /> {selectedStudent.pinHash ? 'Regenerate PIN' : 'Generate PIN'}
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-[#5a606d]">
+                    Parents can check results with <strong>{selectedStudent.surname} {selectedStudent.firstName}</strong>, class <strong>{cls?.name || selectedStudent.classId}</strong>, and this PIN — or with Admission ID <span className="font-mono-num">{selectedStudent.admissionNumber}</span>.
+                  </p>
+                  <div className="rounded-xl bg-white border border-[#ebe6fb] px-3 py-2.5 flex items-center justify-between gap-2">
+                    <span className="font-mono-num text-base font-extrabold tracking-[0.25em] text-[#0f1117]">
+                      {selectedStudent.pinHash
+                        ? revealParentPin
+                          ? selectedStudent.pinHash
+                          : '••••••'
+                        : 'NOT SET'}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {selectedStudent.pinHash && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setRevealParentPin((v) => !v)}
+                            className="p-1.5 rounded-full text-[#5a606d] hover:bg-[#f4f6f9] hover:text-[#0f1117]"
+                            aria-label={revealParentPin ? 'Hide Parent PIN' : 'Show Parent PIN'}
+                          >
+                            {revealParentPin ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard?.writeText(selectedStudent.pinHash || '').catch(() => {});
+                              setCopiedPinFeedback('pin');
+                              setTimeout(() => setCopiedPinFeedback(null), 1800);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-full bg-[#f4f6f9] hover:bg-[#e6e9ef] px-2.5 py-1 text-[11px] font-semibold text-[#141517]"
+                          >
+                            <Copy className="w-3 h-3" /> {copiedPinFeedback === 'pin' ? 'Copied' : 'Copy'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const shareText = `${state.school.name} Result Portal\nStudent: ${selectedStudent.surname} ${selectedStudent.firstName}\nClass: ${cls?.name || selectedStudent.classId} ${selectedStudent.armName}\nAdmission ID: ${selectedStudent.admissionNumber}\nParent Result PIN: ${selectedStudent.pinHash}\nCheck at: ${window.location.origin}/verify`;
+                              navigator.clipboard?.writeText(shareText).catch(() => {});
+                              setCopiedPinFeedback('share');
+                              setTimeout(() => setCopiedPinFeedback(null), 2000);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-full bg-[#0f1117] text-white px-2.5 py-1 text-[11px] font-semibold hover:opacity-90"
+                          >
+                            {copiedPinFeedback === 'share' ? 'Copied!' : 'Copy Details'}
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
                 </section>
 
                 {guardian && (
@@ -751,6 +893,9 @@ export const PeopleView: React.FC<PeopleViewProps> = ({
             ) : (
               filteredStudents.map((st) => {
                 const cls = state.classes.find((c) => c.id === st.classId);
+                const stInvoices = state.invoices.filter((i) => i.studentId === st.id);
+                const stPaid = stInvoices.reduce((s, i) => s + i.paidKobo, 0);
+                const stBal = stInvoices.reduce((s, i) => s + i.balanceKobo, 0);
                 return (
                   <button
                     key={st.id}
@@ -770,13 +915,28 @@ export const PeopleView: React.FC<PeopleViewProps> = ({
                           <span className="w-2 h-2 rounded-full bg-[#1c8549] shrink-0" title="Result published" />
                         )}
                       </div>
-                      <div className="text-xs text-[#666b75] mt-0.5">
+                      <div className="text-xs text-[#666b75] mt-0.5 truncate">
                         {st.gender === 'F' ? 'Female' : 'Male'} · {cls?.name || st.classId}
                         {state.reportCards.some((rc) => rc.studentId === st.id && rc.status === 'current')
                           ? ' · Result attached'
                           : ''}
                       </div>
                     </div>
+                    {stInvoices.length > 0 && (
+                      <div className="hidden sm:flex flex-col items-end shrink-0 mr-1">
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold whitespace-nowrap ${
+                            stBal <= 0
+                              ? 'bg-[var(--clasra-mint)] text-[#1c6b3a]'
+                              : stPaid > 0
+                                ? 'bg-[var(--clasra-butter)] text-[#6b5614]'
+                                : 'bg-[#fef2f0] text-[#b83220]'
+                          }`}
+                        >
+                          {stBal <= 0 ? 'Paid' : `Owing ${formatNaira(stBal, { showKobo: false })}`}
+                        </span>
+                      </div>
+                    )}
                     <ChevronRight className="w-4 h-4 text-[#9aa0ab] shrink-0" />
                   </button>
                 );

@@ -11,9 +11,11 @@ import {
   KeyRound,
   Lock,
   Printer,
+  Receipt,
   ShieldCheck,
   XCircle,
 } from 'lucide-react';
+import { formatLagosDateTime } from '../domain/access';
 import { formatNaira } from '../domain/money';
 import { formatOrdinal } from '../domain/grading';
 import { ReportCard } from '../domain/types';
@@ -26,6 +28,28 @@ interface ResultPortalViewProps {
 }
 
 type PortalTab = 'lookup' | 'verify';
+
+type LookupMode = 'admission' | 'name_class';
+
+interface PortalFeePayment {
+  id: string;
+  amountKobo: number;
+  method: string;
+  providerReference: string;
+  receiptNumber?: string;
+  status: string;
+  createdAt: string;
+}
+
+interface PortalFeeSummary {
+  totalBilledKobo: number;
+  totalPaidKobo: number;
+  totalBalanceKobo: number;
+  status: 'none' | 'paid' | 'partial' | 'owing';
+  dueDate?: string;
+  invoiceNumber?: string;
+  payments: PortalFeePayment[];
+}
 
 interface LookupResponse {
   allowed?: boolean;
@@ -54,8 +78,134 @@ interface LookupResponse {
   feeBalanceKobo?: number;
   invoiceNumber?: string;
   accessFeeKobo?: number;
+  feeSummary?: PortalFeeSummary;
   reportCard?: ReportCard;
 }
+
+function formatMethodLabel(method: string): string {
+  const m = method.toLowerCase();
+  if (m === 'paystack') return 'Paystack';
+  if (m === 'bank_teller' || m === 'teller') return 'Bank Teller';
+  if (m === 'transfer' || m === 'bank_transfer') return 'Bank Transfer';
+  if (m === 'pos') return 'POS';
+  if (m === 'cash') return 'Cash';
+  return method.replace(/_/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+const FeePaymentHistoryCard: React.FC<{ feeSummary: PortalFeeSummary; compact?: boolean }> = ({
+  feeSummary,
+  compact = false,
+}) => {
+  const statusStyles =
+    feeSummary.status === 'paid'
+      ? { bg: 'bg-[var(--clasra-mint)] text-[#185a31]', label: 'Paid in full' }
+      : feeSummary.status === 'partial'
+        ? { bg: 'bg-[var(--clasra-butter)] text-[#6b5311]', label: 'Partly paid' }
+        : feeSummary.status === 'owing'
+          ? { bg: 'bg-[#fef2f0] text-[#a62c1b]', label: 'Balance owing' }
+          : { bg: 'bg-[#f4f6f9] text-[#4b515c]', label: 'No invoice yet' };
+
+  return (
+    <div className={`rounded-2xl border border-[var(--clasra-line)] bg-[#fafafe] ${compact ? 'p-4' : 'p-5'} space-y-3.5`}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span className="w-8 h-8 rounded-full bg-white border border-[var(--clasra-line)] text-[#0f1117] flex items-center justify-center shrink-0">
+            <Receipt className="w-4 h-4" />
+          </span>
+          <div>
+            <h4 className="font-display text-sm font-bold text-[#0f1117] leading-tight">
+              Fee Payment Status &amp; History
+            </h4>
+            <p className="text-[11px] text-[#5a606d]">
+              {feeSummary.invoiceNumber ? `Invoice ${feeSummary.invoiceNumber}` : 'Current term fees'}
+              {feeSummary.dueDate ? ` · Due ${feeSummary.dueDate}` : ''}
+            </p>
+          </div>
+        </div>
+        <span className={`rounded-full px-3 py-1 text-[11px] font-bold ${statusStyles.bg}`}>
+          {statusStyles.label}
+        </span>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+        <div className="rounded-xl bg-white border border-[#eceaf5] p-3">
+          <div className="text-[11px] text-[#5a606d]">Total Billed</div>
+          <div className="font-display text-base font-extrabold text-[#0f1117] font-mono-num mt-0.5">
+            {formatNaira(feeSummary.totalBilledKobo)}
+          </div>
+        </div>
+        <div className="rounded-xl bg-white border border-[#eceaf5] p-3">
+          <div className="text-[11px] text-[#185a31]">Total Paid</div>
+          <div className="font-display text-base font-extrabold text-[#185a31] font-mono-num mt-0.5">
+            {formatNaira(feeSummary.totalPaidKobo)}
+          </div>
+        </div>
+        <div className="rounded-xl bg-white border border-[#eceaf5] p-3">
+          <div className={`text-[11px] ${feeSummary.totalBalanceKobo > 0 ? 'text-[#a62c1b]' : 'text-[#185a31]'}`}>
+            {feeSummary.totalBalanceKobo > 0 ? 'Currently Owing' : 'Balance Due'}
+          </div>
+          <div
+            className={`font-display text-base font-extrabold font-mono-num mt-0.5 ${
+              feeSummary.totalBalanceKobo > 0 ? 'text-[#a62c1b]' : 'text-[#0f1117]'
+            }`}
+          >
+            {formatNaira(feeSummary.totalBalanceKobo)}
+          </div>
+        </div>
+      </div>
+
+      {feeSummary.payments.length > 0 ? (
+        <div className="space-y-1.5">
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-[#6b7280]">
+            Recorded Payments ({feeSummary.payments.length})
+          </div>
+          <div className="divide-y divide-[#efedf7] rounded-xl bg-white border border-[#eceaf5] overflow-hidden">
+            {feeSummary.payments.map((p) => {
+              const isReversed = p.status === 'reversed';
+              return (
+                <div
+                  key={p.id}
+                  className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-[#0f1117]">{formatMethodLabel(p.method)}</span>
+                      <span className="text-[11px] font-mono-num text-[#5a606d] break-all">
+                        {p.receiptNumber || p.providerReference}
+                      </span>
+                      {isReversed && (
+                        <span className="rounded-full bg-[#fef2f0] px-2 py-0.5 text-[10px] font-bold text-[#a62c1b]">
+                          Reversed
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11px] text-[#6b7280] mt-0.5">
+                      {formatLagosDateTime(p.createdAt)}
+                      {p.receiptNumber && p.providerReference ? ` · Ref: ${p.providerReference}` : ''}
+                    </div>
+                  </div>
+                  <div
+                    className={`font-mono-num font-bold shrink-0 ${
+                      isReversed ? 'line-through text-[#8a909b]' : 'text-[#185a31]'
+                    }`}
+                  >
+                    {formatNaira(p.amountKobo)}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ) : (
+        <p className="text-xs text-[#5a606d] bg-white rounded-xl border border-[#eceaf5] px-3.5 py-2.5">
+          {feeSummary.totalBalanceKobo > 0
+            ? `No payments recorded yet. Balance currently owing: ${formatNaira(feeSummary.totalBalanceKobo)}.`
+            : 'No fee payment records found for this term.'}
+        </p>
+      )}
+    </div>
+  );
+};
 
 interface VerifyResponse {
   found: boolean;
@@ -86,7 +236,12 @@ export const ResultPortalView: React.FC<ResultPortalViewProps> = ({
   const [portalTab, setPortalTab] = useState<PortalTab>(initialCode ? 'verify' : initialTab);
 
   // Lookup form
+  const [lookupMode, setLookupMode] = useState<LookupMode>('admission');
   const [admNumber, setAdmNumber] = useState('');
+  const [studentName, setStudentName] = useState('');
+  const [className, setClassName] = useState('');
+  const [customClass, setCustomClass] = useState('');
+  const [classOptions, setClassOptions] = useState<string[]>([]);
   const [pin, setPin] = useState('');
   const [showPin, setShowPin] = useState(false);
   const [lookupLoading, setLookupLoading] = useState(false);
@@ -135,6 +290,23 @@ export const ResultPortalView: React.FC<ResultPortalViewProps> = ({
   };
 
   useEffect(() => {
+    let active = true;
+    fetch('/api/public/portal/classes')
+      .then((resp) => (resp.ok ? resp.json() : null))
+      .then((json) => {
+        if (!active || !json) return;
+        const list = Array.isArray(json.classes)
+          ? json.classes.filter((c: unknown): c is string => typeof c === 'string' && c.trim().length > 0)
+          : [];
+        setClassOptions(list);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
     if (initialCode && initialCode.trim().length >= 4) {
       setPortalTab('verify');
       setVerifyCode(initialCode.trim().toUpperCase());
@@ -146,17 +318,35 @@ export const ResultPortalView: React.FC<ResultPortalViewProps> = ({
     e.preventDefault();
     setPayNotice(null);
     setLookupData(null);
-    if (!admNumber.trim() || !pin.trim()) return;
+    const cleanedPin = pin.trim();
+    if (!cleanedPin) return;
+
+    let payload: Record<string, string>;
+    if (lookupMode === 'name_class') {
+      const selectedClass =
+        classOptions.length > 0 && className !== '__custom__' ? className.trim() : customClass.trim();
+      if (!studentName.trim() || !selectedClass) return;
+      payload = {
+        mode: 'name_class',
+        studentName: studentName.trim(),
+        className: selectedClass,
+        pin: cleanedPin,
+      };
+    } else {
+      if (!admNumber.trim()) return;
+      payload = {
+        mode: 'admission',
+        admissionNumber: admNumber.trim().toUpperCase(),
+        pin: cleanedPin,
+      };
+    }
 
     setLookupLoading(true);
     try {
       const resp = await fetch('/api/public/results/lookup', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          admissionNumber: admNumber.trim().toUpperCase(),
-          pin: pin.trim(),
-        }),
+        body: JSON.stringify(payload),
       });
       const json = (await resp.json().catch(() => ({}))) as LookupResponse;
       if (!resp.ok) {
@@ -185,13 +375,21 @@ export const ResultPortalView: React.FC<ResultPortalViewProps> = ({
       setPayNotice({ tone: 'error', message: 'Enter your email address to receive the payment reference.' });
       return;
     }
+    const targetAdmissionNumber = (
+      lookupData?.student?.admissionNumber ||
+      admNumber.trim()
+    ).toUpperCase();
+    if (!targetAdmissionNumber) {
+      setPayNotice({ tone: 'error', message: 'Student admission ID is missing. Look up the result again.' });
+      return;
+    }
     setPayLoading(true);
     try {
       const resp = await fetch('/api/public/results/pay', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          admissionNumber: admNumber.trim().toUpperCase(),
+          admissionNumber: targetAdmissionNumber,
           email: payerEmail.trim(),
           purpose,
           amountKobo,
@@ -278,7 +476,7 @@ export const ResultPortalView: React.FC<ResultPortalViewProps> = ({
               Access or verify official school results
             </h2>
             <p className="text-xs sm:text-sm text-[#1e1738]/80 leading-relaxed">
-              Enter your admission number and 6-digit PIN to view your report card, settle balances if required, or verify any printed result code.
+              Check results using either your Admission ID + PIN or your Student Name + Class + Parent PIN, see fee payment history, or verify any printed result code.
             </p>
           </div>
 
@@ -323,47 +521,180 @@ export const ResultPortalView: React.FC<ResultPortalViewProps> = ({
               onSubmit={handleLookup}
               className="rounded-[28px] bg-white p-6 sm:p-7 shadow-[0_12px_32px_rgba(15,17,23,0.06)] space-y-5 no-print"
             >
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <label className="block text-xs font-semibold text-[#47556e]">
-                  Admission Number
-                  <input
-                    type="text"
-                    required
-                    value={admNumber}
-                    onChange={(e) => setAdmNumber(e.target.value)}
-                    placeholder="e.g. RFA/2026/001"
-                    className="mt-1.5 w-full rounded-2xl border border-[#e2e0ee] bg-[#f8f7fd] px-4 py-3 text-sm font-mono-num text-[#0f1117] uppercase focus:outline-none focus:bg-white focus:border-[#0f1117]"
-                  />
-                </label>
-
-                <label className="block text-xs font-semibold text-[#47556e]">
-                  6-Digit Result PIN
-                  <div className="relative mt-1.5">
-                    <input
-                      type={showPin ? 'text' : 'password'}
-                      required
-                      inputMode="numeric"
-                      maxLength={6}
-                      value={pin}
-                      onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                      placeholder="••••••"
-                      className="w-full rounded-2xl border border-[#e2e0ee] bg-[#f8f7fd] pl-4 pr-11 py-3 text-sm font-mono-num tracking-widest text-[#0f1117] focus:outline-none focus:bg-white focus:border-[#0f1117]"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPin((v) => !v)}
-                      aria-label={showPin ? 'Hide PIN' : 'Show PIN'}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-[#5a606d] hover:text-[#0f1117]"
-                    >
-                      {showPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
-                </label>
+              {/* Lookup Method Toggle */}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-display text-base font-bold text-[#0f1117]">How would you like to check?</h3>
+                  <p className="text-xs text-[#5a606d]">
+                    {lookupMode === 'admission'
+                      ? 'Use the student admission ID and 6-digit PIN.'
+                      : 'No admission ID? Use student name, class, and parent PIN.'}
+                  </p>
+                </div>
+                <div
+                  role="tablist"
+                  aria-label="Result lookup method"
+                  className="bg-[#f4f3fa] p-1 rounded-full inline-grid grid-cols-2 gap-1 w-full sm:w-auto shrink-0"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={lookupMode === 'admission'}
+                    onClick={() => {
+                      setLookupMode('admission');
+                      setLookupData(null);
+                      setPayNotice(null);
+                    }}
+                    className={`px-3.5 py-2 rounded-full text-xs font-bold clasra-transition whitespace-nowrap ${
+                      lookupMode === 'admission'
+                        ? 'bg-[#0f1117] text-white shadow-sm'
+                        : 'text-[#4b515c] hover:text-[#0f1117]'
+                    }`}
+                  >
+                    Admission ID + PIN
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={lookupMode === 'name_class'}
+                    onClick={() => {
+                      setLookupMode('name_class');
+                      setLookupData(null);
+                      setPayNotice(null);
+                    }}
+                    className={`px-3.5 py-2 rounded-full text-xs font-bold clasra-transition whitespace-nowrap ${
+                      lookupMode === 'name_class'
+                        ? 'bg-[#0f1117] text-white shadow-sm'
+                        : 'text-[#4b515c] hover:text-[#0f1117]'
+                    }`}
+                  >
+                    Name + Class + PIN
+                  </button>
+                </div>
               </div>
+
+              {lookupMode === 'admission' ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <label className="block text-xs font-semibold text-[#47556e]">
+                    Admission Number
+                    <input
+                      type="text"
+                      required
+                      value={admNumber}
+                      onChange={(e) => setAdmNumber(e.target.value)}
+                      placeholder="e.g. RFA/2026/001"
+                      className="mt-1.5 w-full rounded-2xl border border-[#e2e0ee] bg-[#f8f7fd] px-4 py-3 text-sm font-mono-num text-[#0f1117] uppercase focus:outline-none focus:bg-white focus:border-[#0f1117]"
+                    />
+                  </label>
+
+                  <label className="block text-xs font-semibold text-[#47556e]">
+                    6-Digit Result PIN
+                    <div className="relative mt-1.5">
+                      <input
+                        type={showPin ? 'text' : 'password'}
+                        required
+                        inputMode="numeric"
+                        maxLength={6}
+                        value={pin}
+                        onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                        placeholder="••••••"
+                        className="w-full rounded-2xl border border-[#e2e0ee] bg-[#f8f7fd] pl-4 pr-11 py-3 text-sm font-mono-num tracking-widest text-[#0f1117] focus:outline-none focus:bg-white focus:border-[#0f1117]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPin((v) => !v)}
+                        aria-label={showPin ? 'Hide PIN' : 'Show PIN'}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-[#5a606d] hover:text-[#0f1117]"
+                      >
+                        {showPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </label>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <label className="block text-xs font-semibold text-[#47556e]">
+                    Student Full Name
+                    <input
+                      type="text"
+                      required
+                      value={studentName}
+                      onChange={(e) => setStudentName(e.target.value)}
+                      placeholder="e.g. Yusuf Adebayo"
+                      className="mt-1.5 w-full rounded-2xl border border-[#e2e0ee] bg-[#f8f7fd] px-4 py-3 text-sm text-[#0f1117] focus:outline-none focus:bg-white focus:border-[#0f1117]"
+                    />
+                  </label>
+
+                  <label className="block text-xs font-semibold text-[#47556e]">
+                    Class
+                    {classOptions.length > 0 ? (
+                      <div className="mt-1.5 space-y-2">
+                        <select
+                          required={className !== '__custom__'}
+                          value={className}
+                          onChange={(e) => setClassName(e.target.value)}
+                          className="w-full rounded-2xl border border-[#e2e0ee] bg-[#f8f7fd] px-4 py-3 text-sm text-[#0f1117] focus:outline-none focus:bg-white focus:border-[#0f1117]"
+                        >
+                          <option value="">Select class</option>
+                          {classOptions.map((opt) => (
+                            <option key={opt} value={opt}>
+                              {opt}
+                            </option>
+                          ))}
+                          <option value="__custom__">Other class...</option>
+                        </select>
+                        {className === '__custom__' && (
+                          <input
+                            type="text"
+                            required
+                            value={customClass}
+                            onChange={(e) => setCustomClass(e.target.value)}
+                            placeholder="e.g. JSS1 or SS2"
+                            className="w-full rounded-2xl border border-[#e2e0ee] bg-[#f8f7fd] px-4 py-2.5 text-sm text-[#0f1117] focus:outline-none focus:bg-white focus:border-[#0f1117]"
+                          />
+                        )}
+                      </div>
+                    ) : (
+                      <input
+                        type="text"
+                        required
+                        value={customClass}
+                        onChange={(e) => setCustomClass(e.target.value)}
+                        placeholder="e.g. JSS1 or SS2"
+                        className="mt-1.5 w-full rounded-2xl border border-[#e2e0ee] bg-[#f8f7fd] px-4 py-3 text-sm text-[#0f1117] focus:outline-none focus:bg-white focus:border-[#0f1117]"
+                      />
+                    )}
+                  </label>
+
+                  <label className="block text-xs font-semibold text-[#47556e]">
+                    Parent Result PIN
+                    <div className="relative mt-1.5">
+                      <input
+                        type={showPin ? 'text' : 'password'}
+                        required
+                        inputMode="numeric"
+                        maxLength={6}
+                        value={pin}
+                        onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                        placeholder="••••••"
+                        className="w-full rounded-2xl border border-[#e2e0ee] bg-[#f8f7fd] pl-4 pr-11 py-3 text-sm font-mono-num tracking-widest text-[#0f1117] focus:outline-none focus:bg-white focus:border-[#0f1117]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPin((v) => !v)}
+                        aria-label={showPin ? 'Hide PIN' : 'Show PIN'}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-[#5a606d] hover:text-[#0f1117]"
+                      >
+                        {showPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </label>
+                </div>
+              )}
 
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                 <p className="text-xs text-[#5a606d]">
-                  Your school issues the 6-digit PIN per term. Lookups lock for 1 hour after 3 failed attempts.
+                  Your school provides your 6-digit Parent Result PIN. Lookups lock for 1 hour after 3 failed attempts.
                 </p>
                 <button
                   type="submit"
@@ -435,6 +766,10 @@ export const ResultPortalView: React.FC<ResultPortalViewProps> = ({
                     </div>
                   </div>
                 </div>
+
+                {lookupData.feeSummary && (
+                  <FeePaymentHistoryCard feeSummary={lookupData.feeSummary} compact />
+                )}
 
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-end gap-3">
                   <label className="flex-1 text-xs font-semibold text-[#47556e]">
@@ -521,11 +856,11 @@ export const ResultPortalView: React.FC<ResultPortalViewProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 no-print">
+                  <div className="flex flex-wrap items-center gap-2 no-print">
                     <button
                       type="button"
                       onClick={() => copyCode(lookupData.reportCard!.verificationCode)}
-                      className="inline-flex items-center gap-1.5 rounded-full bg-[var(--clasra-mint)] text-[#185a31] px-3.5 py-2 text-xs font-bold hover:brightness-95"
+                      className="inline-flex items-center gap-1.5 rounded-full bg-[var(--clasra-mint)] text-[#185a31] px-3.5 py-2 text-xs font-bold hover:brightness-95 whitespace-nowrap shrink-0"
                     >
                       {copiedCode ? <CheckCircle2 className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                       {copiedCode ? 'Copied' : lookupData.reportCard.verificationCode}
@@ -533,7 +868,7 @@ export const ResultPortalView: React.FC<ResultPortalViewProps> = ({
                     <button
                       type="button"
                       onClick={() => window.print()}
-                      className="inline-flex items-center gap-1.5 rounded-full bg-[#0f1117] text-white px-4 py-2 text-xs font-bold hover:opacity-90"
+                      className="inline-flex items-center gap-1.5 rounded-full bg-[#0f1117] text-white px-4 py-2 text-xs font-bold hover:opacity-90 whitespace-nowrap shrink-0"
                     >
                       <Printer className="w-3.5 h-3.5" /> Print / PDF
                     </button>
@@ -615,6 +950,10 @@ export const ResultPortalView: React.FC<ResultPortalViewProps> = ({
                     <p className="text-[#4b515c] leading-relaxed">{lookupData.reportCard.principalRemark}</p>
                   </div>
                 </div>
+
+                {lookupData.feeSummary && (
+                  <FeePaymentHistoryCard feeSummary={lookupData.feeSummary} />
+                )}
 
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#5a606d] pt-2 border-t border-[var(--clasra-line)]">
                   <span>

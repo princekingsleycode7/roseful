@@ -1,7 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ChevronDown,
+  ChevronUp,
   CreditCard,
   Download,
+  History,
   Pencil,
   Plus,
   RotateCcw,
@@ -11,6 +14,7 @@ import {
 } from 'lucide-react';
 import { addKobo, formatNaira, nairaToKobo } from '../domain/money';
 import { buildStudentInvoice, reconcileTransactions } from '../domain/fees';
+import { formatLagosDateTime, formatLagosShortDate } from '../domain/access';
 import {
   AccessMode,
   AccessRule,
@@ -151,8 +155,10 @@ export const FeesView: React.FC<FeesViewProps> = ({
     }
   }, [termAccessRule?.id, termAccessRule?.mode, termAccessRule?.priceKobo, termAccessRule?.enforceFeeHold]);
 
-  // Invoice search & adjustment state
+  // Invoice search, status filter, expanded history & adjustment state
   const [invoiceSearch, setInvoiceSearch] = useState('');
+  const [invoiceStatusFilter, setInvoiceStatusFilter] = useState<'all' | 'owing' | 'partial' | 'paid'>('all');
+  const [expandedInvoiceId, setExpandedInvoiceId] = useState<string | null>(null);
   const [showAllInvoices, setShowAllInvoices] = useState(false);
   const [adjustingInvoice, setAdjustingInvoice] = useState<Invoice | null>(null);
   const [adjDiscountNaira, setAdjDiscountNaira] = useState('0');
@@ -165,14 +171,18 @@ export const FeesView: React.FC<FeesViewProps> = ({
 
   const filteredInvoices = useMemo(() => {
     const q = invoiceSearch.trim().toLowerCase();
-    if (!q) return termInvoices;
-    return termInvoices.filter(
-      (i) =>
+    return termInvoices.filter((i) => {
+      if (invoiceStatusFilter === 'paid' && i.balanceKobo > 0) return false;
+      if (invoiceStatusFilter === 'partial' && !(i.balanceKobo > 0 && i.paidKobo > 0)) return false;
+      if (invoiceStatusFilter === 'owing' && i.balanceKobo <= 0) return false;
+      if (!q) return true;
+      return (
         i.studentName.toLowerCase().includes(q) ||
         i.invoiceNumber.toLowerCase().includes(q) ||
         i.admissionNumber.toLowerCase().includes(q)
-    );
-  }, [termInvoices, invoiceSearch]);
+      );
+    });
+  }, [termInvoices, invoiceSearch, invoiceStatusFilter]);
 
   const visibleInvoices = showAllInvoices ? filteredInvoices : filteredInvoices.slice(0, 25);
 
@@ -993,19 +1003,47 @@ export const FeesView: React.FC<FeesViewProps> = ({
         </div>
       )}
 
-      {/* Invoices Table */}
+      {/* Invoices & Per-Student Payment History Table */}
       <section className="clasra-card rounded-[26px] p-5 sm:p-6 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#eceff6]">
-          <h2 className="font-display text-lg font-bold text-[#141517]">
-            Invoices &amp; Receipts ({filteredInvoices.length})
-          </h2>
-          <input
-            type="search"
-            placeholder="Search student or invoice..."
-            value={invoiceSearch}
-            onChange={(e) => setInvoiceSearch(e.target.value)}
-            className="rounded-full border border-[#d3d7e5] bg-[#f8f9fd] px-4 py-1.5 text-xs w-full sm:w-64 focus:bg-white focus:outline-none focus:border-[#0f1117]"
-          />
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 pb-3 border-b border-[#eceff6]">
+          <div>
+            <h2 className="font-display text-lg font-bold text-[#141517]">
+              Student Fee Status &amp; Payment History ({filteredInvoices.length})
+            </h2>
+            <p className="text-xs text-[#5a606d] mt-0.5">
+              See how much each student has paid, when they paid, and whether they are currently owing. Click History to view every payment.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center rounded-full bg-[#f4f6f9] p-1 gap-0.5">
+              {([
+                { key: 'all', label: `All (${termInvoices.length})` },
+                { key: 'owing', label: `Owing (${totals.unpaidCount + totals.partialCount})` },
+                { key: 'partial', label: `Partial (${totals.partialCount})` },
+                { key: 'paid', label: `Paid (${totals.paidCount})` },
+              ] as const).map((f) => (
+                <button
+                  key={f.key}
+                  type="button"
+                  onClick={() => setInvoiceStatusFilter(f.key)}
+                  className={`rounded-full px-3 py-1 text-[11px] font-semibold clasra-transition whitespace-nowrap ${
+                    invoiceStatusFilter === f.key
+                      ? 'bg-[#0f1117] text-white'
+                      : 'text-[#4b515c] hover:text-[#0f1117]'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+            <input
+              type="search"
+              placeholder="Search student or invoice..."
+              value={invoiceSearch}
+              onChange={(e) => setInvoiceSearch(e.target.value)}
+              className="rounded-full border border-[#d3d7e5] bg-[#f8f9fd] px-4 py-1.5 text-xs w-full sm:w-56 focus:bg-white focus:outline-none focus:border-[#0f1117]"
+            />
+          </div>
         </div>
         <div className="overflow-x-auto rounded-2xl border border-[#e4e7f1]">
           <table className="w-full text-left border-collapse">
@@ -1013,64 +1051,212 @@ export const FeesView: React.FC<FeesViewProps> = ({
               <tr className="text-xs text-[#5a606d] bg-[#f6f7fc] border-b border-[#e4e7f1]">
                 <th className="py-2.5 pl-4 pr-3 font-semibold">Student</th>
                 <th className="py-2.5 pr-3 font-semibold">Invoice</th>
+                <th className="py-2.5 pr-3 font-semibold">Status</th>
                 <th className="py-2.5 pr-3 font-semibold text-right">Total</th>
                 <th className="py-2.5 pr-3 font-semibold text-right">Paid</th>
-                <th className="py-2.5 pr-3 font-semibold text-right">Balance</th>
+                <th className="py-2.5 pr-3 font-semibold text-right">Owing</th>
+                <th className="py-2.5 pr-3 font-semibold">Last Paid</th>
                 <th className="py-2.5 pr-4 font-semibold text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#eceff6] text-sm bg-white">
-              {visibleInvoices.map((inv) => {
-                const payment = state.payments.find((p) => p.invoiceId === inv.id);
-                return (
-                  <tr key={inv.id} className="hover:bg-[#fafbfe]">
-                    <td className="py-3 pl-4 pr-3 font-semibold text-[#141517]">
-                      {onOpenStudent ? (
-                        <button
-                          type="button"
-                          onClick={() => onOpenStudent(inv.studentId)}
-                          className="hover:underline text-left"
+              {visibleInvoices.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="py-8 text-center text-xs text-[#8a909b]">
+                    No invoices match this filter.
+                  </td>
+                </tr>
+              ) : (
+                visibleInvoices.map((inv) => {
+                  const invPayments = state.payments
+                    .filter((p) => p.invoiceId === inv.id || (p.studentId === inv.studentId && !p.invoiceId))
+                    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+                  const verifiedPayments = invPayments.filter((p) => p.status !== 'reversed');
+                  const lastPayment = verifiedPayments[0] || null;
+                  const isPaid = inv.balanceKobo <= 0;
+                  const isPartial = inv.balanceKobo > 0 && inv.paidKobo > 0;
+                  const isExpanded = expandedInvoiceId === inv.id;
+                  const clsName = state.classes.find((c) => c.id === inv.classId)?.name || inv.classId;
+
+                  return (
+                    <React.Fragment key={inv.id}>
+                      <tr className="hover:bg-[#fafbfe]">
+                        <td className="py-3 pl-4 pr-3">
+                          {onOpenStudent ? (
+                            <button
+                              type="button"
+                              onClick={() => onOpenStudent(inv.studentId)}
+                              className="font-semibold text-[#141517] hover:underline text-left block"
+                            >
+                              {inv.studentName}
+                            </button>
+                          ) : (
+                            <div className="font-semibold text-[#141517]">{inv.studentName}</div>
+                          )}
+                          <div className="text-[11px] text-[#8a909b] font-mono-num">
+                            {inv.admissionNumber} · {clsName}
+                          </div>
+                        </td>
+                        <td className="py-3 pr-3 text-xs font-mono-num text-[#666b75] whitespace-nowrap">
+                          <div>{inv.invoiceNumber}</div>
+                          <div className="text-[10px] text-[#9aa0ab]">Due {inv.dueDate}</div>
+                        </td>
+                        <td className="py-3 pr-3 whitespace-nowrap">
+                          <span
+                            className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                              isPaid
+                                ? 'bg-[var(--clasra-mint)] text-[#1c6b3a]'
+                                : isPartial
+                                  ? 'bg-[var(--clasra-butter)] text-[#6b5614]'
+                                  : 'bg-[#fef2f0] text-[#b83220]'
+                            }`}
+                          >
+                            {isPaid ? 'Paid in full' : isPartial ? 'Partial' : 'Owing'}
+                          </span>
+                        </td>
+                        <td className="py-3 pr-3 text-right font-mono-num whitespace-nowrap">
+                          {formatNaira(inv.totalKobo, { showKobo: false })}
+                        </td>
+                        <td className="py-3 pr-3 text-right font-mono-num text-[#1c8549] font-semibold whitespace-nowrap">
+                          {formatNaira(inv.paidKobo, { showKobo: false })}
+                        </td>
+                        <td
+                          className={`py-3 pr-3 text-right font-mono-num font-bold whitespace-nowrap ${
+                            isPaid ? 'text-[#1c6b3a]' : 'text-[#b83220]'
+                          }`}
                         >
-                          {inv.studentName}
-                        </button>
-                      ) : (
-                        inv.studentName
+                          {isPaid ? '₦0' : formatNaira(inv.balanceKobo, { showKobo: false })}
+                        </td>
+                        <td className="py-3 pr-3 text-xs text-[#4b515c] whitespace-nowrap">
+                          {lastPayment ? (
+                            <div>
+                              <div className="font-medium text-[#141517]">
+                                {formatLagosShortDate(lastPayment.createdAt)}
+                              </div>
+                              <div className="text-[10px] text-[#8a909b] capitalize">
+                                {verifiedPayments.length} {verifiedPayments.length === 1 ? 'payment' : 'payments'}
+                              </div>
+                            </div>
+                          ) : (
+                            <span className="text-[#9aa0ab]">Not paid yet</span>
+                          )}
+                        </td>
+                        <td className="py-3 pr-4 text-right whitespace-nowrap space-x-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setExpandedInvoiceId(isExpanded ? null : inv.id)}
+                            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold clasra-transition ${
+                              isExpanded
+                                ? 'bg-[#0f1117] text-white border-[#0f1117]'
+                                : 'border-[#dfe3ea] text-[#141517] hover:bg-[#f4f6f9]'
+                            }`}
+                          >
+                            <History className="w-3 h-3" />
+                            History
+                            {isExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                          </button>
+                          {canManageFees && onAdjustInvoice && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAdjustingInvoice(inv);
+                                setAdjDiscountNaira(String(inv.discountKobo / 100));
+                                setAdjArrearsNaira(String(inv.arrearsKobo / 100));
+                                setAdjReason('');
+                              }}
+                              className="inline-flex items-center gap-1 rounded-full border border-[#dfe3ea] px-2.5 py-1 text-[11px] font-semibold text-[#4b515c] hover:text-[#0f1117]"
+                            >
+                              Adjust
+                            </button>
+                          )}
+                          {lastPayment && (
+                            <button
+                              type="button"
+                              onClick={() => handleDownloadReceipt(lastPayment)}
+                              className="inline-flex items-center gap-1 rounded-full bg-[#f4f6f9] hover:bg-[#e6e9ef] px-2.5 py-1 text-[11px] font-semibold text-[#141517]"
+                            >
+                              <Download className="w-3 h-3" /> PDF
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                      {isExpanded && (
+                        <tr className="bg-[#f8f9fd]">
+                          <td colSpan={8} className="px-4 py-4">
+                            <div className="rounded-2xl bg-white border border-[#e4e7f1] p-4 space-y-3">
+                              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#eceff6]">
+                                <div className="text-xs font-bold text-[#0f1117]">
+                                  Payment History for {inv.studentName} ({inv.invoiceNumber})
+                                </div>
+                                <div className="text-xs font-mono-num">
+                                  Paid <strong className="text-[#1c6b3a]">{formatNaira(inv.paidKobo, { showKobo: false })}</strong> of{' '}
+                                  <strong>{formatNaira(inv.totalKobo, { showKobo: false })}</strong> ·{' '}
+                                  {isPaid ? (
+                                    <span className="font-semibold text-[#1c6b3a]">Settled in full</span>
+                                  ) : (
+                                    <span className="font-semibold text-[#b83220]">
+                                      Owing {formatNaira(inv.balanceKobo, { showKobo: false })}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                              {invPayments.length === 0 ? (
+                                <p className="text-xs text-[#666b75] py-2">
+                                  No payments have been recorded for this invoice yet. Current balance due is{' '}
+                                  <strong className="font-mono-num text-[#b83220]">
+                                    {formatNaira(inv.balanceKobo, { showKobo: false })}
+                                  </strong>{' '}
+                                  (due {inv.dueDate}).
+                                </p>
+                              ) : (
+                                <div className="divide-y divide-[#f2f4f7]">
+                                  {invPayments.map((p) => (
+                                    <div key={p.id} className="py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                                      <div className="space-y-0.5 min-w-0">
+                                        <div className="flex flex-wrap items-center gap-2">
+                                          <span className="font-semibold text-[#0f1117]">
+                                            {formatLagosDateTime(p.createdAt)}
+                                          </span>
+                                          <span className="rounded-full bg-[#f4f6f9] px-2 py-0.5 text-[10px] font-semibold capitalize text-[#4b515c]">
+                                            {p.method.replace('_', ' ')}
+                                          </span>
+                                          {p.status === 'reversed' && (
+                                            <span className="rounded-full bg-[#fef2f0] text-[#b83220] px-2 py-0.5 text-[10px] font-semibold">
+                                              Reversed
+                                            </span>
+                                          )}
+                                        </div>
+                                        <div className="text-[11px] text-[#666b75] font-mono-num">
+                                          Ref: {p.providerReference}
+                                          {p.receiptNumber ? ` · Receipt: ${p.receiptNumber}` : ''}
+                                          {p.recordedBy ? ` · By ${p.recordedBy}` : ''}
+                                          {p.evidenceNote ? ` · ${p.evidenceNote}` : ''}
+                                        </div>
+                                      </div>
+                                      <div className="flex items-center gap-2 shrink-0">
+                                        <span className={`font-mono-num font-bold text-sm ${p.status === 'reversed' ? 'text-[#8a909b] line-through' : 'text-[#1c6b3a]'}`}>
+                                          {formatNaira(p.amountKobo, { showKobo: false })}
+                                        </span>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleDownloadReceipt(p)}
+                                          className="inline-flex items-center gap-1 rounded-full bg-[#f4f6f9] hover:bg-[#e6e9ef] px-2.5 py-1 text-[11px] font-semibold text-[#141517]"
+                                        >
+                                          <Download className="w-3 h-3" /> Receipt
+                                        </button>
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
                       )}
-                    </td>
-                    <td className="py-3 pr-3 text-xs font-mono-num text-[#666b75]">{inv.invoiceNumber}</td>
-                    <td className="py-3 pr-3 text-right font-mono-num">{formatNaira(inv.totalKobo, { showKobo: false })}</td>
-                    <td className="py-3 pr-3 text-right font-mono-num text-[#1c8549]">{formatNaira(inv.paidKobo, { showKobo: false })}</td>
-                    <td className="py-3 pr-3 text-right font-mono-num font-bold text-[#141517]">{formatNaira(inv.balanceKobo, { showKobo: false })}</td>
-                    <td className="py-3 pr-4 text-right whitespace-nowrap space-x-1.5">
-                      {canManageFees && onAdjustInvoice && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setAdjustingInvoice(inv);
-                            setAdjDiscountNaira(String(inv.discountKobo / 100));
-                            setAdjArrearsNaira(String(inv.arrearsKobo / 100));
-                            setAdjReason('');
-                          }}
-                          className="inline-flex items-center gap-1 rounded-full border border-[#dfe3ea] px-2.5 py-1 text-[11px] font-semibold text-[#4b515c] hover:text-[#0f1117]"
-                        >
-                          Adjust
-                        </button>
-                      )}
-                      {payment ? (
-                        <button
-                          type="button"
-                          onClick={() => handleDownloadReceipt(payment)}
-                          className="inline-flex items-center gap-1 rounded-full bg-[#f4f6f9] hover:bg-[#e6e9ef] px-3 py-1 text-xs font-semibold text-[#141517]"
-                        >
-                          <Download className="w-3 h-3" /> PDF
-                        </button>
-                      ) : (
-                        <span className="text-xs text-[#8a909b]">Unpaid</span>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
+                    </React.Fragment>
+                  );
+                })
+              )}
             </tbody>
           </table>
         </div>

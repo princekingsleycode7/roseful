@@ -1,12 +1,26 @@
 import React, { useMemo, useState } from 'react';
-import { CheckCircle2, KeyRound, Lock, Search, ShieldAlert, X } from 'lucide-react';
+import {
+  CheckCircle2,
+  Copy,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Lock,
+  RefreshCw,
+  Search,
+  ShieldAlert,
+  Share2,
+  X,
+} from 'lucide-react';
 import {
   DEFAULT_MAX_LOOKUP_ATTEMPTS,
   DEFAULT_OTP_EXPIRY_MINUTES,
   DEFAULT_PIN_LENGTH,
   evaluateResultAccess,
+  generateParentPin,
   isLookupLockedOut,
   isValidSixDigitCode,
+  matchesStudentByNameAndClass,
   toLagosDateString,
 } from '../domain/access';
 import { formatNaira, nairaToKobo } from '../domain/money';
@@ -20,6 +34,8 @@ interface AccessViewProps {
   onToggleWaiver: (studentId: string, grant: boolean, reason: string) => void;
   onLogAttempt: (attempt: AccessAttempt) => void;
   onOpenPublicPortal?: () => void;
+  onUpdateParentPin?: (studentId: string, newPin: string, applyToSiblings: boolean) => void;
+  onBulkGeneratePins?: (scope: 'missing' | 'all', classId?: string) => void;
 }
 
 function simpleHash(input: string): string {
@@ -39,6 +55,8 @@ export const AccessView: React.FC<AccessViewProps> = ({
   onToggleWaiver,
   onLogAttempt,
   onOpenPublicPortal,
+  onUpdateParentPin,
+  onBulkGeneratePins,
 }) => {
   const canEditRules =
     role === AppRole.OWNER || role === AppRole.PRINCIPAL || role === AppRole.ADMIN_OFFICER;
@@ -52,7 +70,10 @@ export const AccessView: React.FC<AccessViewProps> = ({
   const [enforceFeeHold, setEnforceFeeHold] = useState(activeRule?.enforceFeeHold ?? true);
 
   // Public lookup state
+  const [checkerMode, setCheckerMode] = useState<'admission' | 'name_class'>('admission');
   const [admInput, setAdmInput] = useState(state.students[0]?.admissionNumber || '');
+  const [nameInput, setNameInput] = useState('');
+  const [classInput, setClassInput] = useState(state.classes[0]?.name || '');
   const [codeInput, setCodeInput] = useState('');
   const [lookupResult, setLookupResult] = useState<{
     tone: 'ok' | 'warn' | 'error';
@@ -61,6 +82,12 @@ export const AccessView: React.FC<AccessViewProps> = ({
   } | null>(null);
   const [waiverReason, setWaiverReason] = useState('Principal scholarship waiver');
   const [waiverSearch, setWaiverSearch] = useState('');
+
+  // Parent Result PIN management state
+  const [pinSearch, setPinSearch] = useState('');
+  const [pinClassFilter, setPinClassFilter] = useState('all');
+  const [revealedPinIds, setRevealedPinIds] = useState<Record<string, boolean>>({});
+  const [copiedPinState, setCopiedPinState] = useState<string | null>(null);
 
   const classMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -90,6 +117,43 @@ export const AccessView: React.FC<AccessViewProps> = ({
     });
   }, [state.students, normalizedWaiverQuery]);
 
+  const guardianMap = useMemo(() => {
+    const map = new Map<string, (typeof state.guardians)[number]>();
+    for (const g of state.guardians) {
+      map.set(g.id, g);
+    }
+    return map;
+  }, [state.guardians]);
+
+  const studentsWithPinCount = useMemo(
+    () => state.students.filter((st) => Boolean(st.pinHash && st.pinHash.trim().length > 0)).length,
+    [state.students]
+  );
+
+  const filteredPinStudents = useMemo(() => {
+    const q = pinSearch.trim().toLowerCase();
+    return state.students.filter((st) => {
+      if (pinClassFilter !== 'all' && st.classId !== pinClassFilter) return false;
+      if (!q) return true;
+      const guardian = guardianMap.get(st.guardianId);
+      const cls = st.classId ? classMap.get(st.classId) || '' : '';
+      return (
+        `${st.surname} ${st.firstName}`.toLowerCase().includes(q) ||
+        `${st.firstName} ${st.surname}`.toLowerCase().includes(q) ||
+        st.admissionNumber.toLowerCase().includes(q) ||
+        cls.toLowerCase().includes(q) ||
+        (guardian?.fullName || '').toLowerCase().includes(q) ||
+        (guardian?.phone || '').toLowerCase().includes(q)
+      );
+    });
+  }, [state.students, pinSearch, pinClassFilter, guardianMap, classMap]);
+
+  const copyPinText = (id: string, text: string) => {
+    navigator.clipboard?.writeText(text).catch(() => {});
+    setCopiedPinState(id);
+    setTimeout(() => setCopiedPinState((curr) => (curr === id ? null : curr)), 2000);
+  };
+
   const handleSaveRule = () => {
     if (!canEditRules || !activeRule) return;
     let priceKobo = activeRule.priceKobo;
@@ -110,8 +174,11 @@ export const AccessView: React.FC<AccessViewProps> = ({
   const handleLookup = (e: React.FormEvent) => {
     e.preventDefault();
     const nowIso = new Date().toISOString();
-    const admNorm = admInput.trim().toUpperCase();
-    const admHash = simpleHash(admNorm);
+    const lookupKey =
+      checkerMode === 'admission'
+        ? admInput.trim().toUpperCase()
+        : `${nameInput.trim().toLowerCase()}|${classInput.trim().toLowerCase()}`;
+    const admHash = simpleHash(lookupKey);
     const deviceHash = 'dev_browser';
 
     if (
@@ -137,13 +204,26 @@ export const AccessView: React.FC<AccessViewProps> = ({
       return;
     }
 
-    const student = state.students.find((s) => s.admissionNumber.toUpperCase() === admNorm);
-    const pinValid =
-      student &&
-      isValidSixDigitCode(codeInput, state.school.resultPinLength || DEFAULT_PIN_LENGTH) &&
-      student.pinHash === codeInput.trim();
+    const expectedPinLength = state.school.resultPinLength || DEFAULT_PIN_LENGTH;
+    const pinFormatValid = isValidSixDigitCode(codeInput, expectedPinLength);
+    let student: (typeof state.students)[number] | undefined;
 
-    if (!student || !pinValid) {
+    if (pinFormatValid) {
+      if (checkerMode === 'admission') {
+        const admNorm = admInput.trim().toUpperCase();
+        const candidate = state.students.find((s) => s.admissionNumber.toUpperCase() === admNorm);
+        if (candidate && candidate.pinHash === codeInput.trim()) {
+          student = candidate;
+        }
+      } else {
+        const candidates = state.students.filter((s) =>
+          matchesStudentByNameAndClass(s, nameInput, classInput, classMap.get(s.classId))
+        );
+        student = candidates.find((s) => s.pinHash === codeInput.trim());
+      }
+    }
+
+    if (!student) {
       onLogAttempt({
         id: `att-${Date.now()}`,
         admissionNumberHash: admHash,
@@ -151,10 +231,12 @@ export const AccessView: React.FC<AccessViewProps> = ({
         outcome: 'invalid_credentials',
         createdAt: nowIso,
       });
-      // Always return the same generic error for any invalid combination
       setLookupResult({
         tone: 'error',
-        message: 'Invalid admission number or verification code. Please check and try again.',
+        message:
+          checkerMode === 'admission'
+            ? 'Invalid admission number or verification code. Please check and try again.'
+            : 'Invalid student name, class, or parent PIN. Please check and try again.',
       });
       return;
     }
@@ -234,40 +316,108 @@ export const AccessView: React.FC<AccessViewProps> = ({
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         {/* Public Result Lookup Portal */}
         <form onSubmit={handleLookup} className="xl:col-span-6 clasra-kpi rounded-[26px] bg-[var(--clasra-sky)] p-6 space-y-4">
-          <div className="flex items-start justify-between">
+          <div className="flex items-start justify-between gap-2">
             <div>
               <h2 className="font-display text-lg font-bold text-[#141517]">Public Result Checker</h2>
               <p className="text-xs text-[#4f5d75] mt-0.5">
-                6-digit PIN/OTP · 1-hour expiry · locked after {state.school.resultMaxLookupAttempts} failed tries.
+                6-digit PIN/OTP · locked after {state.school.resultMaxLookupAttempts} failed tries.
               </p>
             </div>
-            <KeyRound className="w-5 h-5 text-[#141517]" />
+            <KeyRound className="w-5 h-5 text-[#141517] shrink-0" />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <label className="text-xs font-semibold text-[#47556e]">
-              Admission Number
-              <input
-                type="text"
-                value={admInput}
-                onChange={(e) => setAdmInput(e.target.value)}
-                placeholder="CHC/2026/014"
-                className="mt-1 w-full rounded-xl bg-white border border-[#dbe4f2] px-3.5 py-2.5 text-sm font-mono-num"
-              />
-            </label>
-            <label className="text-xs font-semibold text-[#47556e]">
-              6-Digit PIN / OTP
-              <input
-                type="text"
-                inputMode="numeric"
-                maxLength={6}
-                value={codeInput}
-                onChange={(e) => setCodeInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                placeholder="e.g. 482910"
-                className="mt-1 w-full rounded-xl bg-white border border-[#dbe4f2] px-3.5 py-2.5 text-sm font-mono-num tracking-widest"
-              />
-            </label>
+          <div className="bg-white/70 p-1 rounded-full grid grid-cols-2 gap-1">
+            <button
+              type="button"
+              onClick={() => {
+                setCheckerMode('admission');
+                setLookupResult(null);
+              }}
+              className={`rounded-full py-1.5 px-3 text-xs font-semibold clasra-transition ${
+                checkerMode === 'admission' ? 'bg-[#141517] text-white' : 'text-[#47556e] hover:text-[#141517]'
+              }`}
+            >
+              Admission ID + PIN
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setCheckerMode('name_class');
+                setLookupResult(null);
+              }}
+              className={`rounded-full py-1.5 px-3 text-xs font-semibold clasra-transition ${
+                checkerMode === 'name_class' ? 'bg-[#141517] text-white' : 'text-[#47556e] hover:text-[#141517]'
+              }`}
+            >
+              Name + Class + PIN
+            </button>
           </div>
+
+          {checkerMode === 'admission' ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="text-xs font-semibold text-[#47556e]">
+                Admission Number
+                <input
+                  type="text"
+                  value={admInput}
+                  onChange={(e) => setAdmInput(e.target.value)}
+                  placeholder="RFA/2026/001"
+                  className="mt-1 w-full rounded-xl bg-white border border-[#dbe4f2] px-3.5 py-2.5 text-sm font-mono-num"
+                />
+              </label>
+              <label className="text-xs font-semibold text-[#47556e]">
+                6-Digit PIN / OTP
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={codeInput}
+                  onChange={(e) => setCodeInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="e.g. 482910"
+                  className="mt-1 w-full rounded-xl bg-white border border-[#dbe4f2] px-3.5 py-2.5 text-sm font-mono-num tracking-widest"
+                />
+              </label>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <label className="text-xs font-semibold text-[#47556e]">
+                Student Name
+                <input
+                  type="text"
+                  value={nameInput}
+                  onChange={(e) => setNameInput(e.target.value)}
+                  placeholder="e.g. Yusuf Adebayo"
+                  className="mt-1 w-full rounded-xl bg-white border border-[#dbe4f2] px-3.5 py-2.5 text-sm"
+                />
+              </label>
+              <label className="text-xs font-semibold text-[#47556e]">
+                Class
+                <select
+                  value={classInput}
+                  onChange={(e) => setClassInput(e.target.value)}
+                  className="mt-1 w-full rounded-xl bg-white border border-[#dbe4f2] px-3 py-2.5 text-sm"
+                >
+                  {state.classes.map((c) => (
+                    <option key={c.id} value={c.name}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="text-xs font-semibold text-[#47556e]">
+                Parent PIN
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={codeInput}
+                  onChange={(e) => setCodeInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="••••••"
+                  className="mt-1 w-full rounded-xl bg-white border border-[#dbe4f2] px-3.5 py-2.5 text-sm font-mono-num tracking-widest"
+                />
+              </label>
+            </div>
+          )}
 
           <button
             type="submit"
@@ -530,6 +680,161 @@ export const AccessView: React.FC<AccessViewProps> = ({
                 No waivers are currently active. Type a student&rsquo;s name or admission number above to grant one.
               </div>
             )}
+          </div>
+        )}
+      </section>
+
+      {/* Parent Result PINs Management */}
+      <section className="clasra-card rounded-[26px] p-6 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-[#eceff6]">
+          <div>
+            <h2 className="font-display text-lg font-bold text-[#141517]">Parent Result PINs</h2>
+            <p className="text-xs text-[#666b75] mt-0.5">
+              Every parent receives a 6-digit PIN to check results by student name + class or admission ID. Siblings under the same parent share one PIN when generated together.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="rounded-full bg-[#f4f6f9] px-3 py-1.5 text-[11px] font-semibold text-[#4b515c] tabular-nums">
+              {studentsWithPinCount} / {state.students.length} assigned
+            </span>
+            {canEditRules && onBulkGeneratePins && (
+              <button
+                type="button"
+                onClick={() => onBulkGeneratePins('missing')}
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#141517] text-white px-4 py-1.5 text-xs font-semibold hover:opacity-90 clasra-transition whitespace-nowrap"
+              >
+                <RefreshCw className="w-3.5 h-3.5" /> Generate Missing PINs
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+          <div className="md:col-span-8 relative">
+            <Search className="w-4 h-4 text-[#8a909b] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              placeholder="Search student, admission ID, parent name or phone..."
+              value={pinSearch}
+              onChange={(e) => setPinSearch(e.target.value)}
+              className="w-full rounded-full border border-[#dfe3ea] bg-white pl-10 pr-9 py-2 text-xs text-[#141517] placeholder:text-[#8a909b] focus:outline-none focus:border-[#141517]"
+            />
+            {pinSearch && (
+              <button
+                type="button"
+                aria-label="Clear PIN search"
+                onClick={() => setPinSearch('')}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-[#8a909b] hover:text-[#141517]"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+          <select
+            value={pinClassFilter}
+            onChange={(e) => setPinClassFilter(e.target.value)}
+            aria-label="Filter Parent PINs by class"
+            className="md:col-span-4 rounded-full border border-[#dfe3ea] bg-white px-4 py-2 text-xs text-[#141517] focus:outline-none focus:border-[#141517]"
+          >
+            <option value="all">All classes ({state.students.length})</option>
+            {state.classes.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {filteredPinStudents.length === 0 ? (
+          <div className="rounded-2xl bg-[#f8f9fb] p-4 text-xs text-[#666b75]">
+            No students match your current filter.
+          </div>
+        ) : (
+          <div className="space-y-2">
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-[#8a909b]">
+              {filteredPinStudents.length > 12
+                ? `Showing 12 of ${filteredPinStudents.length} students — search or filter by class to narrow down`
+                : `Showing ${filteredPinStudents.length} ${filteredPinStudents.length === 1 ? 'student' : 'students'}`}
+            </div>
+            <div className="divide-y divide-[#f2f4f7] rounded-2xl border border-[#eceef2] px-4">
+              {filteredPinStudents.slice(0, 12).map((st) => {
+                const clsName = st.classId ? classMap.get(st.classId) || st.classId : '';
+                const guardian = guardianMap.get(st.guardianId);
+                const isRevealed = Boolean(revealedPinIds[st.id]);
+                const shareMessage = `${state.school.name} Result Portal\nStudent: ${st.surname} ${st.firstName}\nClass: ${clsName} ${st.armName}\nAdmission ID: ${st.admissionNumber}\nParent Result PIN: ${st.pinHash || ''}\nCheck at: ${typeof window !== 'undefined' ? `${window.location.origin}/verify` : '/verify'}`;
+                return (
+                  <div key={st.id} className="py-3 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 text-xs">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold text-sm text-[#141517]">
+                          {st.surname} {st.firstName}
+                        </span>
+                        <span className="font-mono-num text-[#666b75]">{st.admissionNumber}</span>
+                        <span className="text-[#4b515c] font-medium">
+                          {clsName} {st.armName}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-[#666b75] mt-0.5 truncate">
+                        Parent: {guardian?.fullName || 'Not set'}
+                        {guardian?.phone ? ` · ${guardian.phone}` : ''}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <span className="rounded-xl bg-[#f4f6f9] px-3 py-1.5 font-mono-num font-bold tracking-widest text-[#141517] min-w-[78px] text-center">
+                        {st.pinHash ? (isRevealed ? st.pinHash : '••••••') : 'None'}
+                      </span>
+
+                      {st.pinHash && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setRevealedPinIds((prev) => ({ ...prev, [st.id]: !prev[st.id] }))
+                            }
+                            aria-label={isRevealed ? 'Hide PIN' : 'Show PIN'}
+                            className="inline-flex items-center gap-1 rounded-full bg-[#f4f6f9] hover:bg-[#e7ebf1] px-2.5 py-1.5 font-semibold text-[#141517]"
+                          >
+                            {isRevealed ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => copyPinText(`pin-${st.id}`, st.pinHash || '')}
+                            className="inline-flex items-center gap-1 rounded-full bg-[#f4f6f9] hover:bg-[#e7ebf1] px-3 py-1.5 font-semibold text-[#141517]"
+                          >
+                            <Copy className="w-3 h-3" />
+                            {copiedPinState === `pin-${st.id}` ? 'Copied' : 'Copy PIN'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => copyPinText(`share-${st.id}`, shareMessage)}
+                            className="inline-flex items-center gap-1 rounded-full bg-[var(--clasra-sky)] hover:brightness-95 px-3 py-1.5 font-semibold text-[#1c406c]"
+                          >
+                            <Share2 className="w-3 h-3" />
+                            {copiedPinState === `share-${st.id}` ? 'Copied!' : 'Copy Details'}
+                          </button>
+                        </>
+                      )}
+
+                      {canEditRules && onUpdateParentPin && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const fresh = generateParentPin(state.school.resultPinLength || DEFAULT_PIN_LENGTH);
+                            onUpdateParentPin(st.id, fresh, true);
+                            setRevealedPinIds((prev) => ({ ...prev, [st.id]: true }));
+                          }}
+                          className="inline-flex items-center gap-1 rounded-full bg-[var(--clasra-mint)] hover:brightness-95 px-3 py-1.5 font-semibold text-[#1c6b3a]"
+                        >
+                          <RefreshCw className="w-3 h-3" />
+                          {st.pinHash ? 'Regenerate' : 'Generate'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
       </section>

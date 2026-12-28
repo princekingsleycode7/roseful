@@ -10,7 +10,13 @@ import QRCode from 'qrcode';
 import { z } from 'zod';
 import { formatNaira } from './src/domain/money.js';
 import { formatOrdinal } from './src/domain/grading.js';
-import { evaluateResultAccess, isValidSixDigitCode } from './src/domain/access.js';
+import {
+  evaluateResultAccess,
+  isValidSixDigitCode,
+  matchesStudentByNameAndClass,
+  normalizeLookupText,
+  normalizeClassKey,
+} from './src/domain/access.js';
 import { AccessMode, WorkspaceState } from './src/domain/types.js';
 import { createRosefulDemoState } from './src/lib/rosefulDemoData.js';
 import {
@@ -1968,20 +1974,70 @@ export async function getExpressApp(): Promise<express.Express> {
     });
   });
 
-  // Public Result Portal: secure student result request (admission number + 6-digit PIN)
+  // Public Result Portal: list available class names only (zero student PII)
+  app.get('/api/public/portal/classes', async (_req, res) => {
+    const classSet = new Set<string>();
+    const addClassesFrom = (ws: WorkspaceState) => {
+      for (const c of ws.classes || []) {
+        if (c.name && c.name.trim()) classSet.add(c.name.trim());
+      }
+    };
+    for (const ws of publicPortalSchools.values()) {
+      addClassesFrom(ws);
+    }
+    if (isSupabaseConfigured()) {
+      const remoteWorkspaces = await dbListPublicPortalWorkspaces();
+      for (const ws of remoteWorkspaces) {
+        publicPortalSchools.set(ws.school.id, ws);
+        addClassesFrom(ws);
+      }
+    }
+    const order = ['JSS1', 'JSS2', 'JSS3', 'SS1', 'SS2', 'SS3'];
+    const classes = Array.from(classSet).sort((a, b) => {
+      const ai = order.indexOf(a.toUpperCase().replace(/\s+/g, ''));
+      const bi = order.indexOf(b.toUpperCase().replace(/\s+/g, ''));
+      if (ai !== -1 && bi !== -1) return ai - bi;
+      if (ai !== -1) return -1;
+      if (bi !== -1) return 1;
+      return a.localeCompare(b);
+    });
+    return res.json({ classes });
+  });
+
+  // Public Result Portal: secure student result request (Admission ID + PIN OR Name + Class + Parent PIN)
   app.post('/api/public/results/lookup', async (req, res) => {
-    const schema = z.object({
+    const admissionSchema = z.object({
+      mode: z.literal('admission').optional(),
       admissionNumber: z.string().trim().min(3).max(40),
       pin: z.string().trim().min(4).max(12),
     });
-    const parsed = schema.safeParse(req.body);
-    if (!parsed.success) {
-      return res.status(400).json({ error: 'Enter a valid admission number and 6-digit PIN.' });
+    const nameClassSchema = z.object({
+      mode: z.literal('name_class'),
+      studentName: z.string().trim().min(2).max(120),
+      className: z.string().trim().min(2).max(40),
+      pin: z.string().trim().min(4).max(12),
+    });
+
+    const isNameClassMode = req.body?.mode === 'name_class';
+    const parsedAdm = isNameClassMode ? null : admissionSchema.safeParse(req.body);
+    const parsedName = isNameClassMode ? nameClassSchema.safeParse(req.body) : null;
+    const nameClassData = parsedName?.success ? parsedName.data : null;
+    const admData = parsedAdm?.success ? parsedAdm.data : null;
+
+    if ((isNameClassMode && !nameClassData) || (!isNameClassMode && !admData)) {
+      return res.status(400).json({
+        error: isNameClassMode
+          ? 'Enter the student name, class, and 6-digit Parent PIN.'
+          : 'Enter a valid admission number and 6-digit PIN.',
+      });
     }
 
+    const submittedPin = nameClassData ? nameClassData.pin : admData!.pin;
     const ip = req.ip || req.socket.remoteAddress || 'unknown';
-    const admNorm = parsed.data.admissionNumber.toUpperCase();
-    const lockKey = `${ip}:${admNorm}`;
+    const lockTarget = nameClassData
+      ? `nc:${normalizeClassKey(nameClassData.className)}:${normalizeLookupText(nameClassData.studentName)}`
+      : admData!.admissionNumber.toUpperCase();
+    const lockKey = `${ip}:${lockTarget}`;
     const existingLock = portalAttemptTracker.get(lockKey);
     if (existingLock && existingLock.lockedUntil > Date.now()) {
       const waitMins = Math.max(1, Math.ceil((existingLock.lockedUntil - Date.now()) / 60000));
@@ -1991,11 +2047,61 @@ export async function getExpressApp(): Promise<express.Express> {
       });
     }
 
-    const found = await findStudentAcrossPortalAsync(admNorm);
-    const pinValid =
-      found &&
-      isValidSixDigitCode(parsed.data.pin, found.ws.school.resultPinLength || 6) &&
-      safeEqualText(String(found.student.pinHash || ''), parsed.data.pin);
+    let found: { ws: WorkspaceState; student: WorkspaceState['students'][number] } | null = null;
+    let pinValid = false;
+
+    if (nameClassData) {
+      const searchIn = (ws: WorkspaceState) => {
+        for (const st of ws.students) {
+          const resolvedClassName = ws.classes.find((c) => c.id === st.classId)?.name || st.classId;
+          if (
+            matchesStudentByNameAndClass(
+              st,
+              nameClassData.studentName,
+              nameClassData.className,
+              resolvedClassName
+            )
+          ) {
+            const matchesPin =
+              isValidSixDigitCode(submittedPin, ws.school.resultPinLength || 6) &&
+              safeEqualText(String(st.pinHash || ''), submittedPin);
+            if (matchesPin) {
+              return { ws, student: st };
+            }
+          }
+        }
+        return null;
+      };
+
+      for (const ws of publicPortalSchools.values()) {
+        const hit = searchIn(ws);
+        if (hit) {
+          found = hit;
+          pinValid = true;
+          break;
+        }
+      }
+      if (!found && isSupabaseConfigured()) {
+        const remoteWorkspaces = await dbListPublicPortalWorkspaces();
+        for (const ws of remoteWorkspaces) {
+          publicPortalSchools.set(ws.school.id, ws);
+          const hit = searchIn(ws);
+          if (hit) {
+            found = hit;
+            pinValid = true;
+            break;
+          }
+        }
+      }
+    } else if (admData) {
+      const admNorm = admData.admissionNumber.toUpperCase();
+      found = await findStudentAcrossPortalAsync(admNorm);
+      pinValid = Boolean(
+        found &&
+          isValidSixDigitCode(submittedPin, found.ws.school.resultPinLength || 6) &&
+          safeEqualText(String(found.student.pinHash || ''), submittedPin)
+      );
+    }
 
     if (!found || !pinValid) {
       const nextCount = (existingLock && existingLock.lockedUntil <= Date.now() ? 0 : existingLock?.count || 0) + 1;
@@ -2004,11 +2110,12 @@ export async function getExpressApp(): Promise<express.Express> {
         lockedUntil: nextCount >= PORTAL_MAX_ATTEMPTS ? Date.now() + PORTAL_LOCKOUT_MS : 0,
       });
       const remaining = Math.max(0, PORTAL_MAX_ATTEMPTS - nextCount);
+      const label = isNameClassMode ? 'Student name, class, or Parent PIN' : 'Admission number or PIN';
       return res.status(401).json({
         outcome: 'invalid_credentials',
         error:
           remaining > 0
-            ? `Admission number or PIN is incorrect. ${remaining} attempt(s) remaining.`
+            ? `${label} is incorrect. ${remaining} attempt(s) remaining.`
             : 'Too many failed attempts. Result lookup is locked for 1 hour.',
       });
     }
@@ -2035,7 +2142,40 @@ export async function getExpressApp(): Promise<express.Express> {
 
     const termName = ws.terms.find((t) => t.id === (currentCard?.termId || rule.termId))?.name || 'First Term';
     const sessionName = ws.sessions.find((s) => s.isCurrent)?.name || '2026/2027';
-    const invoice = ws.invoices.find((i) => i.studentId === student.id && i.balanceKobo > 0);
+    const studentInvoices = ws.invoices.filter((i) => i.studentId === student.id);
+    const openInvoice = studentInvoices.find((i) => i.balanceKobo > 0) || studentInvoices[0];
+    const studentPayments = ws.payments
+      .filter((p) => p.studentId === student.id && p.status !== 'reversed')
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((p) => ({
+        id: p.id,
+        amountKobo: p.amountKobo,
+        method: p.method,
+        providerReference: p.providerReference,
+        receiptNumber: p.receiptNumber,
+        status: p.status,
+        createdAt: p.createdAt,
+      }));
+    const totalBilledKobo = studentInvoices.reduce((s, i) => s + i.totalKobo, 0);
+    const totalPaidKobo = studentInvoices.reduce((s, i) => s + i.paidKobo, 0);
+    const totalBalanceKobo = studentInvoices.reduce((s, i) => s + i.balanceKobo, 0);
+    const feeStatus =
+      studentInvoices.length === 0
+        ? 'none'
+        : totalBalanceKobo <= 0
+          ? 'paid'
+          : totalPaidKobo > 0
+            ? 'partial'
+            : 'owing';
+    const feeSummary = {
+      totalBilledKobo,
+      totalPaidKobo,
+      totalBalanceKobo,
+      status: feeStatus,
+      dueDate: openInvoice?.dueDate,
+      invoiceNumber: openInvoice?.invoiceNumber,
+      payments: studentPayments,
+    };
     const paystackConnected = Boolean(process.env.PAYSTACK_SECRET_KEY);
 
     if (!decision.allowed) {
@@ -2059,9 +2199,10 @@ export async function getExpressApp(): Promise<express.Express> {
         },
         termName,
         sessionName,
-        feeBalanceKobo: invoice?.balanceKobo || 0,
-        invoiceNumber: invoice?.invoiceNumber,
+        feeBalanceKobo: openInvoice?.balanceKobo || 0,
+        invoiceNumber: openInvoice?.invoiceNumber,
         accessFeeKobo: decision.amountDueKobo || rule.priceKobo || 0,
+        feeSummary,
       });
     }
 
@@ -2079,9 +2220,16 @@ export async function getExpressApp(): Promise<express.Express> {
         email: ws.school.email,
         primaryColor: ws.school.primaryColor,
       },
+      student: {
+        name: `${student.surname} ${student.firstName}`,
+        admissionNumber: student.admissionNumber,
+        className: ws.classes.find((c) => c.id === student.classId)?.name || student.classId,
+        armName: student.armName,
+      },
       termName,
       sessionName,
       reportCard: currentCard,
+      feeSummary,
     });
   });
 
